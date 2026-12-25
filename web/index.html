@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>写真を選ぶ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/common.css">
+<style>
+  .batch { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem 1rem; padding:1rem clamp(.8rem,3vw,2rem) .4rem; }
+  .batch h2 { margin:0; font-size:1rem; }
+  .batch p { margin:0; color:var(--mute); flex:1 1 12rem; }
+  .tags { display:flex; flex-wrap:wrap; gap:.5rem; padding:.8rem clamp(.8rem,3vw,2rem) .2rem; }
+
+  /* べた焼き。写真は切らずに、縦横の比のまま行に詰める */
+  .sheet { --h:clamp(120px, 19vw, 210px); display:flex; flex-wrap:wrap; gap:6px; list-style:none; margin:0; padding:.6rem clamp(.4rem,2.4vw,1.6rem) 2rem; }
+  .sheet::after { content:""; flex:1000 1 0; }
+  .sheet li { position:relative; flex:calc(var(--r) * 100) 1 calc(var(--r) * var(--h)); max-width:calc(var(--r) * var(--h) * 1.5); }
+  .sheet button { display:block; width:100%; min-height:0; padding:0; border:0; border-radius:0; background:var(--sheet); aspect-ratio:var(--r); }
+  .sheet img { display:block; width:100%; height:100%; object-fit:cover; }
+  .sheet .skipped img { opacity:.28; }
+  .sheet svg { position:absolute; inset:3%; width:94%; height:94%; pointer-events:none; overflow:visible; }
+  svg path { fill:none; stroke:var(--red); stroke-width:4; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+  .sheet small { position:absolute; left:0; bottom:0; padding:.1rem .45rem; background:#111c; color:var(--yellow); font-size:.75rem; }
+
+  dialog { width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:var(--ground); color:var(--ink); }
+  dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+  dialog header, dialog footer { display:flex; align-items:center; gap:.6rem; padding:.5rem clamp(.6rem,2vw,1.4rem); }
+  dialog header p { margin:0; flex:1; font-variant-numeric:tabular-nums; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  dialog header p span { color:var(--mute); margin-left:1rem; }
+  #frame { position:relative; display:grid; place-items:center; min-height:0; touch-action:pan-y pinch-zoom; }
+  #frame div { position:relative; display:grid; max-width:100%; max-height:100%; min-height:0; }
+  #frame img { display:block; max-width:100vw; max-height:100%; min-height:0; object-fit:contain; }
+  dialog footer { flex-wrap:wrap; justify-content:center; padding-bottom:max(.7rem, env(safe-area-inset-bottom)); }
+  #tagrow { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; flex-basis:100%; }
+  #tagrow:empty { display:none; }
+  #acts { display:flex; gap:.6rem; }
+  #acts button { min-width:7rem; }
+  .step { font-size:1.3rem; min-width:52px; }
+  @media (prefers-reduced-motion:no-preference) {
+    .draw path { stroke-dasharray:1; animation:draw .32s ease-out; }
+    @keyframes draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+  }
+</style>
+</head>
+<body>
+<header><h1>写真を選ぶ</h1><a href="/post">投稿する</a></header>
+<nav class="stages" aria-label="段"></nav>
+<main></main>
+<dialog aria-label="写真">
+  <header><p></p><button type="button" id="close">閉じる</button></header>
+  <div id="frame"><div></div></div>
+  <footer>
+    <div id="tagrow"></div>
+    <button type="button" class="step" id="prev" aria-label="前の写真">‹</button>
+    <div id="acts"></div>
+    <button type="button" class="step" id="next" aria-label="次の写真">›</button>
+  </footer>
+</dialog>
+<div id="toast" popover="manual" role="status"></div>
+<script type="module">
+import { $, el, api, img, day, toast, stages } from '/common.js';
+const LABEL = { '': '候補', picked: '採用', posted: '投稿済み', skipped: '見送り' };
+let data = { photos: [], batches: [], tags: [] }, tab = LABEL[location.hash.slice(1)] ? location.hash.slice(1) : '', tagged = '', list = [], at = 0, busy = false;
+
+// 候補の束には、その場で採用・見送りにした写真も印を付けて残す（どこまで見たかが分かる）
+const inTab = p => tab ? p.stage === tab : !!p.batch;
+const MARK = {
+  picked: 'M12 52 C6 22 34 3 60 5 C88 7 99 30 94 56 C89 86 62 97 40 94 C16 91 5 70 11 44 C14 30 22 18 34 11',
+  skipped: 'M6 94 C34 62 66 36 95 6',
+};
+MARK.posted = MARK.picked;
+function mark(stage, draw) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 100 100'); s.setAttribute('preserveAspectRatio', 'none'); s.setAttribute('aria-hidden', 'true');
+  if (draw) s.classList.add('draw');
+  s.innerHTML = `<path pathLength="1" d="${MARK[stage]}"/>`;
+  return s;
+}
+function cell(p) {
+  const li = el('li', { className: p.stage || '' });
+  li.style.setProperty('--r', (p.w && p.h ? p.w / p.h : 1.5).toFixed(3));
+  li.append(el('button', { type: 'button', ariaLabel: `${day(p)} ${LABEL[p.stage || '']}`, onclick: () => open(p) },
+    el('img', { src: img(p, 480), alt: '', loading: 'lazy', decoding: 'async' })));
+  if (!tab && MARK[p.stage]) li.append(mark(p.stage));
+  const note = [p.edited && '加工版', ...p.tags].filter(Boolean).join('、');
+  if (note) li.append(el('small', { textContent: note }));
+  return li;
+}
+const sheet = ps => el('ul', { className: 'sheet' }, ...ps.map(cell));
+
+function paint() {
+  const n = s => data.photos.filter(p => s ? p.stage === s : p.batch && !p.stage).length;
+  stages($('nav.stages'), Object.entries(LABEL).map(([k, l]) => [k, l, n(k)]), tab, k => { tab = k; tagged = ''; history.replaceState(0, '', '#' + k); paint(); scrollTo(0, 0); });
+  list = data.photos.filter(p => inTab(p) && (!tagged || p.tags.includes(tagged)));
+  const m = $('main'); m.replaceChildren();
+  if (tab === 'picked') m.append(el('div', { className: 'tags' }, ...data.tags.map(t =>
+    el('button', { type: 'button', textContent: t, ariaPressed: String(t === tagged), onclick: () => { tagged = t === tagged ? '' : t; paint(); } }))));
+  if (!list.length) return m.append(el('p', { className: 'empty', textContent: 'まだありません' }));
+  if (tab) return m.append(sheet(list));
+  for (const b of data.batches) {
+    const ps = list.filter(p => p.batch === b.name);
+    if (ps.length) m.append(el('div', { className: 'batch' }, el('h2', { textContent: b.name }), el('p', { textContent: b.note || b.entry }),
+      el('button', { type: 'button', textContent: 'この束を閉じる', onclick: () => closeBatch(b) })), sheet(ps));
+  }
+}
+async function closeBatch(b) {
+  const rest = data.photos.filter(p => p.batch === b.name && !p.stage).length;
+  if (rest && !confirm(`まだ決めていない写真が ${rest} 枚あります。閉じますか？`)) return;
+  try { await api('/api/close', { batch: b.name }); await load(); } catch (e) { toast(`閉じられませんでした：${e.message}`); }
+}
+
+const dlg = $('dialog');
+function open(p) { at = list.indexOf(p); show(); dlg.showModal(); }
+function show(draw) {
+  const p = list[at];
+  $('dialog header p').replaceChildren(day(p), el('span', { textContent: `${at + 1} / ${list.length}` }), el('span', { textContent: p.name }));
+  $('#frame div').replaceChildren(el('img', { src: img(p, 1600), alt: `${day(p)} の写真` }));
+  if (list[at + 1]) new Image().src = img(list[at + 1], 1600);
+  $('#prev').disabled = !at; $('#next').disabled = at >= list.length - 1;
+  controls(p);
+}
+function controls(p) {
+  const b = (label, to, cls = '') => el('button', { type: 'button', textContent: label, className: cls, onclick: () => move(p, to) });
+  $('#acts').replaceChildren(...({
+    picked: [b('見送る', 'skipped'), b('候補に戻す', null)],
+    skipped: [b('候補に戻す', null), b('採用', 'picked', 'main')],
+    posted: [el('a', { href: '/post#posted', textContent: '投稿の画面' })],
+  })[p.stage] || [b('見送る', 'skipped'), b('採用', 'picked', 'main')]);
+  $('#tagrow').replaceChildren(...(p.stage === 'picked' ? data.tags : []).map(t =>
+    el('button', { type: 'button', textContent: t, ariaPressed: String(p.tags.includes(t)), onclick: () => tag(p, t) })));
+}
+async function move(p, to, undo) {
+  if (busy) return;
+  busy = true;
+  const was = { stage: p.stage, tags: p.tags, title: p.title };
+  try { await api('/api/stage', { id: p.id, to }); } catch (e) { busy = false; return toast(`変えられませんでした：${e.message}`); }
+  p.stage = to; if (!to) p.tags = [];
+  if (undo) {   // 取り消しでは、段と一緒に消えたタグと題も戻す
+    if (undo.tags.length) { await api('/api/tags', { id: p.id, tags: undo.tags }); p.tags = undo.tags; }
+    if (undo.title) await api('/api/title', { id: p.id, title: undo.title });
+  }
+  const i = at; paint();
+  if (!undo) toast(to ? `${LABEL[to]}にしました` : '候補に戻しました', '元に戻す', () => move(p, was.stage, was));
+  if (dlg.open) {
+    if (!undo && !tab && MARK[to]) { $('#frame div').append(mark(to, true)); controls(p); await new Promise(r => setTimeout(r, 380)); }
+    // 束を見ているときは次の写真へ。段を見ているときは、その写真が一覧から抜ける
+    at = undo && list.includes(p) ? list.indexOf(p) : !tab && !undo ? i + 1 : i;
+    if (!list.length || at >= list.length && !tab) { at = list.length - 1; dlg.close(); } else { at = Math.min(at, list.length - 1); show(); }
+  }
+  busy = false;
+}
+async function tag(p, t) {
+  const tags = p.tags.includes(t) ? p.tags.filter(x => x !== t) : [...p.tags, t];
+  try { await api('/api/tags', { id: p.id, tags }); p.tags = tags; paint(); controls(p); at = Math.max(0, list.indexOf(p)); }
+  catch (e) { toast(`タグを保存できませんでした：${e.message}`); }
+}
+const step = d => { if (!busy && list[at + d]) { at += d; show(); } };
+$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1); $('#close').onclick = () => dlg.close();
+dlg.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const p = list[at], k = e.key;
+  if (k === 'ArrowLeft') step(-1); else if (k === 'ArrowRight') step(1);
+  else if (k === '1' && p.stage !== 'picked' && p.stage !== 'posted') move(p, 'picked');
+  else if (k === '2' && p.stage !== 'skipped' && p.stage !== 'posted') move(p, 'skipped');
+});
+let x0 = null, y0 = 0;
+$('#frame').addEventListener('pointerdown', e => { x0 = e.isPrimary ? e.clientX : null; y0 = e.clientY; });
+$('#frame').addEventListener('pointerup', e => {
+  if (x0 === null) return;
+  const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && (window.visualViewport?.scale ?? 1) < 1.05) step(dx < 0 ? 1 : -1);
+});
+$('#frame').addEventListener('dragstart', e => e.preventDefault());
+
+async function load() { data = await api('/api/photos'); paint(); }
+load().catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
+</script>
+</body>
+</html>

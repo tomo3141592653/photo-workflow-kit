@@ -1,0 +1,21 @@
+[project]
+name = "photo-workflow-kit"
+version = "0.1.0"
+description = "撮りためた写真を、整理して、選んで、投稿して、サイトに載せるまでの見本"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pillow>=10.1", "scikit-learn"]
+
+[project.optional-dependencies]
+clip = ["open-clip-torch"]
+heic = ["pillow-heif"]
+raw = ["rawpy"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

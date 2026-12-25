@@ -1,0 +1,26 @@
+/* 写真を見る画面なので、地は色の無い灰。色は、べた焼きに描く赤と黄の鉛筆だけ */
+:root { --ground:#383838; --sheet:#111; --line:#5a5a5a; --ink:#f4f4f4; --mute:#bdbdbd; --red:#ff5a40; --yellow:#ffd91a; }
+* { box-sizing:border-box; }
+html { -webkit-text-size-adjust:100%; color-scheme:dark; }
+body { margin:0; min-height:100dvh; background:var(--ground); color:var(--ink); line-height:1.6;
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans JP",sans-serif; }
+button, input { font:inherit; color:inherit; }
+button { min-height:44px; padding:0 1rem; background:none; border:1px solid var(--line); border-radius:3px; cursor:pointer; touch-action:manipulation; }
+button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--ink); border-color:var(--ink); color:#111; font-weight:700; }
+button[aria-pressed=true] { border-color:var(--yellow); color:var(--yellow); }
+:focus-visible { outline:2px solid var(--yellow); outline-offset:2px; }
+body > header { display:flex; align-items:baseline; gap:1.5rem; padding:.6rem clamp(.8rem,3vw,2rem) 0; }
+h1 { margin:0; font-size:1.1rem; }
+header a { color:var(--mute); min-height:44px; display:inline-flex; align-items:center; }
+nav.stages { position:sticky; top:0; z-index:2; display:flex; gap:1.4rem; overflow-x:auto; scrollbar-width:none;
+  padding:0 clamp(.8rem,3vw,2rem); background:var(--ground); border-bottom:1px solid var(--line); }
+nav.stages button { flex:none; padding:0; border:0; border-bottom:3px solid transparent; border-radius:0; color:var(--mute); }
+nav.stages button[aria-current=true] { color:var(--ink); border-color:var(--red); font-weight:700; }
+nav.stages span { margin-left:.35rem; font-variant-numeric:tabular-nums; font-weight:400; }
+#toast { position:fixed; left:50%; bottom:max(1rem, env(safe-area-inset-bottom)); translate:-50% 0; z-index:9; display:flex; align-items:center; gap:.8rem;
+  margin:0; padding:.3rem .5rem .3rem 1rem; border:0; border-radius:3px; background:#f4f4f4; color:#111; max-width:calc(100vw - 2rem); inset-inline-end:auto; inset-block-start:auto; }
+dialog #toast { bottom:auto; top:4.2rem; }
+#toast:not(:popover-open) { display:none; }
+#toast button { border:0; font-weight:700; text-decoration:underline; }
+.empty { padding:18vh 1rem; text-align:center; color:var(--mute); }

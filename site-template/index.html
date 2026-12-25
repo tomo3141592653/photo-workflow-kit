@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Photographs</title>
+<link rel="icon" href="data:,">
+<style>
+  /* 白い壁に、1枚ずつ掛ける */
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:#1b1b1b; font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif; }
+  header { padding:clamp(1.5rem,6vh,4rem) clamp(1rem,5vw,4rem) clamp(1rem,4vh,2.5rem); }
+  h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); font-weight:400; }
+  main { display:grid; gap:clamp(4rem,16vh,10rem); padding:0 clamp(1rem,5vw,4rem) 20vh; }
+  figure { margin:0; display:grid; gap:.9rem; justify-items:start; scroll-margin-top:2rem; }
+  figure:nth-child(3n+2) { justify-items:end; }
+  figure:nth-child(3n) { justify-items:center; }
+  figure img { display:block; width:auto; height:auto; max-width:100%; max-height:86vh; }
+  figcaption { font-size:.95rem; display:flex; gap:1.2rem; flex-wrap:wrap; }
+  time { color:#666; font-variant-numeric:tabular-nums; }
+  .empty { color:#666; }
+</style>
+</head>
+<body>
+<header><h1></h1></header>
+<main></main>
+<script type="module">
+const main = document.querySelector('main');
+try {
+  const r = await fetch('photos.json', { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const { title, photos } = await r.json();
+  document.title = document.querySelector('h1').textContent = title;
+  photos.forEach((p, i) => {
+    const f = document.createElement('figure'), im = new Image(p.w, p.h), c = document.createElement('figcaption');
+    f.id = p.id;
+    im.loading = i ? 'lazy' : 'eager'; im.alt = p.title || `${p.date} の写真`;
+    im.sizes = '(min-width: 1000px) 90vw, 100vw'; im.srcset = `photos/${p.id}-s.jpg ${Math.round(p.w * Math.min(1, 800 / Math.max(p.w, p.h)))}w, photos/${p.id}.jpg ${p.w}w`; im.src = `photos/${p.id}.jpg`;
+    if (p.title) c.append(p.title);
+    const t = document.createElement('time'); t.dateTime = p.date; t.textContent = p.date.replaceAll('-', '.'); c.append(t);
+    f.append(im, c); main.append(f);
+  });
+  if (!photos.length) main.innerHTML = '<p class="empty">まだありません</p>';
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+} catch (e) {
+  main.innerHTML = '<p class="empty"></p>';
+  main.firstChild.textContent = `読み込めませんでした：${e.message}`;
+}
+</script>
+</body>
+</html>

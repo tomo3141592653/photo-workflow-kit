@@ -1,0 +1,96 @@
+"""写真を、整理して・選んで・投稿するまで
+
+  python -m kit demo                       見本の絵で試す（demo/ に作る）
+  python -m kit scan                       1 写真の置き場を見て台帳を作る
+  python -m kit embed                      1 特徴を付ける
+  python -m kit pick [--entry 名前]        2 束の下書きと、番号付きの一覧の画像を作る
+  python -m kit look 束 番号…              2 迷う写真だけを大きく並べ直す
+  python -m kit keep 束 番号… | --all      2 残す番号を決めて、採用の画面に出す
+  python -m kit close 束                   見終わった束・使わない下書きを片付ける
+  python -m kit serve                      3・4 採用の画面と投稿の画面
+  python -m kit export フォルダ [--tag 編集が要る]   採用した写真の写しを作る（現像ソフト用）
+  python -m kit edited 写真の番号 ファイル  加工版を結び付ける（投稿には加工版を使う）
+"""
+import argparse
+import json
+from pathlib import Path
+
+from . import config, db, embed, export, index, pick
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
+    for name in ("demo", "scan", "embed", "serve"):
+        sub.add_parser(name)
+    p = sub.add_parser("pick"); p.add_argument("--entry", choices=pick.ENTRIES)
+    p = sub.add_parser("look"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="+")
+    p = sub.add_parser("keep"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="*")
+    p.add_argument("--all", action="store_true"); p.add_argument("--note", default="")
+    p = sub.add_parser("close"); p.add_argument("batch")
+    p = sub.add_parser("export"); p.add_argument("folder", type=Path); p.add_argument("--tag")
+    p = sub.add_parser("edited"); p.add_argument("id"); p.add_argument("file", type=Path)
+    a = ap.parse_args(argv)
+
+    if a.cmd == "demo":
+        return demo()
+    cfg = config.load(a.config)
+    con = db.connect(cfg)
+    if a.cmd == "scan":
+        index.scan(cfg, con)
+    elif a.cmd == "embed":
+        embed.build(cfg, con)
+    elif a.cmd == "pick":
+        for f in pick.sheets(cfg, con, pick.make(cfg, con, a.entry)):
+            print(f)
+    elif a.cmd == "look":
+        for f in pick.sheets(cfg, con, a.batch, a.numbers, cols=4, rows=3, cell=560):
+            print(f)
+    elif a.cmd == "keep":
+        if bool(a.numbers) == a.all:
+            ap.error("残す番号か --all のどちらかを渡してください")
+        print(f"{pick.keep(con, a.batch, None if a.all else a.numbers, a.note)} 枚を画面に出しました")
+    elif a.cmd == "close":
+        pick.close(con, a.batch)
+    elif a.cmd == "export":
+        for r in con.execute("select id, tags from state where stage='picked' order by at").fetchall():
+            if not a.tag or a.tag in json.loads(r["tags"]):
+                print(r["id"], *sum(export.copy_group(db.photo(con, r["id"])["files"], a.folder), []))
+    elif a.cmd == "edited":
+        if not a.file.is_file():
+            ap.error(f"ファイルがありません: {a.file}")
+        db.set_fields(con, a.id, edited=str(a.file.resolve()))
+    elif a.cmd == "serve":
+        serve(cfg)
+
+
+def serve(cfg):
+    from . import server
+    s = server.make(cfg)
+    print(f"http://{cfg['server']['host']}:{s.server_port}/")
+    try:
+        s.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def demo():
+    from . import demo as d
+    root = config.ROOT / "demo"
+    conf = root / "config.toml"
+    if not conf.exists():
+        d.make(root / "photos")
+        conf.write_text('photo_dirs = ["photos"]\n[pick]\nmin_long_side = 1000\nkinds = 12\nper_kind = 5\n', encoding="utf-8")
+    cfg = config.load(conf)
+    con = db.connect(cfg)
+    index.scan(cfg, con)
+    embed.build(cfg, con)
+    if not con.execute("select 1 from batches").fetchone():
+        pick.keep(con, pick.make(cfg, con))
+    con.close()
+    serve(cfg)
+
+
+if __name__ == "__main__":
+    main()

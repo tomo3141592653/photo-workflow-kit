@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>投稿する</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/common.css">
+<style>
+  main { display:grid; gap:3.5rem; padding:1.5rem clamp(.8rem,3vw,2rem) 5rem; max-width:1180px; margin:auto; }
+  article { display:grid; gap:1rem 2rem; align-items:start; }
+  article > img { width:100%; max-height:74vh; object-fit:contain; object-position:left top; }
+  .side { display:grid; gap:.9rem; }
+  .side p { margin:0; font-variant-numeric:tabular-nums; }
+  label { display:grid; gap:.2rem; color:var(--mute); }
+  input { min-height:44px; padding:0 .7rem; font-size:1rem; color:var(--ink); background:#242424; border:1px solid var(--line); border-radius:3px; width:100%; }
+  h2 { margin:.4rem 0 0; font-size:.95rem; }
+  .near { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .near figure { margin:0; }
+  .near img { display:block; width:100%; aspect-ratio:1; object-fit:contain; background:var(--sheet); }
+  .near figcaption { font-size:.85rem; font-variant-numeric:tabular-nums; }
+  .near .close figcaption { color:var(--yellow); font-weight:700; }
+  .stop { color:var(--yellow); }
+  @media (min-width:800px) { article { grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr); } }
+</style>
+</head>
+<body>
+<header><h1>投稿する</h1><a href="/">写真を選ぶ</a><a href="/site/" target="_blank">サイト</a></header>
+<nav class="stages" aria-label="段"></nav>
+<main></main>
+<div id="toast" popover="manual" role="status"></div>
+<script type="module">
+import { $, el, api, img, day, toast, stages } from '/common.js';
+let data, tab = location.hash === '#posted' ? 'posted' : 'picked';
+
+function near(p, host) {
+  api(`/api/nearest?id=${p.id}`).then(({ items }) => {
+    if (!items.length) return;
+    host.append(el('h2', { textContent: '投稿済みの似た写真' }), el('div', { className: 'near' }, ...items.map(({ id, sim }) =>
+      el('figure', { className: sim >= .9 ? 'close' : '' }, el('img', { src: img(data.photos.find(q => q.id === id) || { id }, 480), alt: '', loading: 'lazy' }),
+        el('figcaption', { textContent: sim.toFixed(2) })))));
+  }).catch(e => host.append(el('p', { className: 'stop', textContent: `似た写真を調べられませんでした：${e.message}` })));
+}
+function card(p) {
+  const side = el('div', { className: 'side' }, el('p', { textContent: day(p) + (p.edited ? '、加工版' : '') }));
+  const big = el('img', { src: img(p, 1600), alt: `${day(p)} の写真`, loading: 'lazy' });
+  if (p.w && p.h && !p.edited) { big.width = p.w; big.height = p.h; big.style.height = 'auto'; }
+  const run = async (btn, path, done) => {
+    btn.disabled = true;
+    try { await save?.(); await api(path, { id: p.id }); toast(done); await load(); }
+    catch (e) { btn.disabled = false; toast(`できませんでした：${e.message}`); }
+  };
+  let save;
+  if (tab === 'picked') {
+    const t = el('input', { type: 'text', value: p.title, maxLength: 200, autocomplete: 'off' });
+    save = async () => { if (t.value !== p.title) { await api('/api/title', { id: p.id, title: t.value }); p.title = t.value; } };
+    t.onchange = () => save().catch(e => toast(`題を保存できませんでした：${e.message}`));
+    const blocked = p.tags.includes(data.block);
+    const go = el('button', { type: 'button', className: 'main', textContent: '投稿する', disabled: blocked, onclick: () => run(go, '/api/post', '投稿しました') });
+    side.append(el('label', {}, '題', t), ...(blocked ? [el('p', { className: 'stop', textContent: data.block })] : []), go);
+    // 画面に入ってから調べる（採用が多いと一度に重い）
+    new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { o.disconnect(); near(p, side); } }, { rootMargin: '300px' }).observe(side);
+  } else {
+    if (p.title) side.append(el('p', { textContent: p.title }));
+    // 投稿先が返した場所。http か、この中の /site/ だけをリンクにする
+    if (/^(https?:\/\/|\/site\/)/.test(p.url || '')) side.append(el('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: '開く' }));
+    const back = el('button', { type: 'button', textContent: '取り下げる', onclick: () => confirm('投稿先から取り下げて、採用に戻しますか？') && run(back, '/api/unpost', '取り下げました') });
+    side.append(back);
+  }
+  return el('article', {}, big, side);
+}
+function paint() {
+  const of = s => data.photos.filter(p => p.stage === s);
+  stages($('nav.stages'), [['picked', '採用', of('picked').length], ['posted', '投稿済み', of('posted').length]], tab,
+    k => { tab = k; history.replaceState(0, '', '#' + k); paint(); scrollTo(0, 0); });
+  const ps = of(tab);
+  $('main').replaceChildren(...(ps.length ? ps.map(card) : [el('p', { className: 'empty', textContent: 'まだありません' })]));
+}
+async function load() { data = await api('/api/photos'); paint(); }
+load().catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
+</script>
+</body>
+</html>
