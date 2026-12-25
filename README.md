@@ -10,6 +10,8 @@ It is not a finished app. Everyone's folders, computer and publishing sites are 
 
 To try it first with computer-generated pictures, install [uv](https://docs.astral.sh/uv/), clone the repository, run `uv run python -m kit demo` and open http://127.0.0.1:8765/ . Your original photos are only read, never moved or changed.
 
+Stuck, or built something others could use? [Open an issue](https://github.com/tomo3141592653/photo-workflow-kit/issues) or send a pull request, in any language. Please leave out private photos, names and folder paths.
+
 ![The choosing screen. Chosen photos are circled in red, rejected ones are crossed out](docs/screen.jpg)
 
 ## 中文
@@ -21,6 +23,8 @@ To try it first with computer-generated pictures, install [uv](https://docs.astr
 > 请阅读 https://github.com/tomo3141592653/photo-workflow-kit 里的 AGENTS.md，按我的环境改写这套照片工作流程，界面和说明全部用中文。先了解我的环境，再问我需要确认的问题。
 
 想先试试的话，安装 [uv](https://docs.astral.sh/uv/)，克隆仓库，运行 `uv run python -m kit demo`，然后打开 http://127.0.0.1:8765/ 。试用时使用的是程序生成的图片。你的原始照片只会被读取，不会被移动或修改。
+
+遇到问题，或者做出了对别人也有用的改动，欢迎[提 issue](https://github.com/tomo3141592653/photo-workflow-kit/issues) 或发 pull request，用什么语言都可以。请不要附上私人照片、人名和文件夹路径。
 
 ## 日本語
 
@@ -70,5 +74,9 @@ http://127.0.0.1:8765/ を開きます。
 - 採用と投稿の画面にはログインがありません。自分のパソコンの中だけで開く設定になっています。スマートフォンから見たいときは [docs/3-choose.md](docs/3-choose.md) を読んでください
 - 見本は元の写真を読むだけで、消したり書き換えたりしません
 - 投稿する画像からは、位置情報などのメタデータを落とします
+
+### 困ったら
+
+動かない所、分かりにくい所、ほかの人にも役立ちそうな改良は、[issue](https://github.com/tomo3141592653/photo-workflow-kit/issues) か pull request で教えてください。何語でも構いません。AI に書かせても大丈夫です。人に見せたくない写真、人の名前、フォルダの場所は載せないでください。
 
 MIT License
