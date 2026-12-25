@@ -638,3 +638,55 @@ def test_results_survive_closing_and_drafts_come_back(kit, pictures, tmp_path):
     import sqlite3
     with sqlite3.connect(p) as c:
         assert c.execute("select stage from state where id=?", [first]).fetchone()[0] == "picked"
+
+
+def test_seen_batch_stays_and_frees_the_rest(kit, pictures):
+    cfg, con, _ = kit
+    cfg["photo_dirs"] = [pictures]
+    cfg["pick"]["pass_days"] = 0   # 見送らなかった写真が、すぐ候補に戻る
+    build(cfg, con)
+    make = lambda d: pick.make(cfg, con, "random", date(2026, 1, d), lambda *_: None)
+    name = make(1)
+    ids = [x["id"] for x in pick.batch(con, name)["items"]]
+    with pytest.raises(ValueError):
+        pick.seen(con, name, 1)   # まだ出していない下書き
+    pick.keep(con, name)
+    db.set_stage(con, ids[0], "picked")
+    assert pick.seen(con, name, 3) == {"seen": 3, "done": False}
+    assert pick.seen(con, name, 1) == {"seen": 3, "done": False}   # 戻らない
+    b, = pick.shelf(con)
+    assert (b["n"], b["took"], b["left"], b["cover"], b["seen"]) == (len(ids), 1, len(ids) - 1, ids[0], 3)
+    second = {x["id"] for x in pick.batch(con, make(2))["items"]}
+    assert not second & set(ids)
+    assert pick.seen(con, name, len(ids)) == {"seen": len(ids), "done": True}
+    assert pick.seen(con, name, done=False)["done"] is False
+    assert pick.seen(con, name, len(ids))["done"] is False   # 手で外したら、見直しても付かない
+    pick.seen(con, name, done=True)
+    waiting = {r["id"] for r in con.execute("select id from passed")}
+    assert waiting == set(ids[1:])   # 採用した写真は候補に戻らない
+    third = {x["id"] for x in pick.batch(con, make(3))["items"]}
+    assert third & set(ids[1:]) and ids[0] not in third
+    assert pick.shelf(con)[0]["done"]   # 見終わっても棚に残る
+
+
+def test_batches_are_read_one_at_a_time(web, kit):
+    call, _ = web
+    cfg, con, d = kit
+    ok = {"X-Kit": "1"}
+    empty = json.loads(call("/api/photos")[1])
+    assert (empty["batch"], empty["ids"], empty["batches"]) == (None, [], [])
+    ids = []
+    for n in range(2):
+        shot(d / f"b{n}.jpg", color=(200 * n, 90, 40))
+    build(cfg, con)
+    ids = [r["id"] for r in con.execute("select id from photos order by path")]
+    for n, name in enumerate(["2026-01-01", "2026-01-02"]):
+        con.execute("insert into batches values(?,?,'random','',1,?)", [name, n, json.dumps([{"id": ids[n], "kind": 0}])])
+    con.commit()
+    new, old = (json.loads(call("/api/photos" + q)[1]) for q in ("", "?batch=2026-01-01"))
+    assert (new["batch"], new["ids"]) == ("2026-01-02", [ids[1]])
+    assert (old["batch"], old["ids"], [p["id"] for p in old["photos"]]) == ("2026-01-01", [ids[0]], [ids[0]])
+    assert json.loads(call("/api/seen", {"batch": "2026-01-01", "n": 1}, **ok)[1]) == {"seen": 1, "done": True}
+    assert call("/api/seen", {"batch": "無い", "n": 1}, **ok)[0] == 400
+    assert call("/api/seen", {"batch": "2026-01-01", "n": "1"}, **ok)[0] == 400
+    assert call("/api/seen", {"batch": "2026-01-01", "n": 1})[0] == 403

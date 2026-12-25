@@ -6,7 +6,7 @@ export function el(tag, props = {}, ...kids) {
   return e;
 }
 export async function api(path, body) {
-  const r = await fetch(path, body && { method: 'POST', headers: { 'X-Kit': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(path, body && { method: 'POST', keepalive: true, headers: { 'X-Kit': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;

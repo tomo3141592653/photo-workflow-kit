@@ -7,9 +7,37 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/common.css">
 <style>
-  .batch { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem 1rem; padding:1rem clamp(.8rem,3vw,2rem) .4rem; }
-  .batch h2 { margin:0; font-size:1rem; }
-  .batch p { margin:0; color:var(--mute); flex:1 1 12rem; }
+  .batch { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:1rem clamp(.8rem,3vw,2rem) .4rem; }
+  .batch .turn { min-width:44px; padding:0; font-size:1.2rem; }
+  .batch .now { display:flex; align-items:center; gap:.6rem; min-width:0; font-weight:700; }
+  .batch .now span { font-weight:400; color:var(--mute); }
+  .batch .now::after { content:""; width:.45em; height:.45em; translate:0 -.15em; border:solid var(--mute); border-width:0 2px 2px 0; rotate:45deg; }
+  .batch .done { margin-left:auto; }
+  .batch p { margin:0; flex-basis:100%; color:var(--mute); }
+
+  /* 束の棚。カレンダーの1日が、その日の束 */
+  #shelf { width:min(34rem,100vw); height:fit-content; max-height:min(50rem, calc(100dvh - 2rem)); margin:auto; padding:0 1rem 1.5rem; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--line); }
+  #shelf[open] { display:block; }
+  #shelf::backdrop { background:#000a; }
+  #shelf header { position:sticky; top:0; z-index:3; margin:0 -1rem; padding:.4rem .5rem .4rem 1rem; background:var(--ground); }
+  #shelf h2 { margin:0 auto 0 0; font-size:1.05rem; font-variant-numeric:tabular-nums; }
+  #shelf h3 { margin:1.4rem 0 .5rem; font-size:.95rem; }
+  #shelf header button { min-width:44px; padding:0 .6rem; border:0; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+  .cal i { font-style:normal; text-align:center; font-size:.75rem; color:var(--mute); }
+  .cal > span { padding:6px; font-size:.8rem; line-height:1; color:var(--mute); opacity:.6; }
+  .frame { position:relative; min-height:0; padding:0; border:0; overflow:hidden; background:var(--sheet); }
+  .cal .frame { aspect-ratio:1; }
+  .frame img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .frame b, .frame em { position:absolute; z-index:1; padding:0 .35em; background:#111c; font-style:normal; font-size:.78rem; line-height:1.5; }
+  .frame em { left:0; top:0; } .frame b { right:0; bottom:0; color:var(--red); }
+  .frame.fresh::after { content:""; position:absolute; right:5px; top:5px; width:9px; height:9px; border-radius:50%; background:var(--yellow); box-shadow:0 0 0 2px #111c; }
+  .frame.done img { opacity:.3; }
+  .frame u { position:absolute; z-index:1; left:0; bottom:0; height:3px; background:var(--yellow); }
+  .frame[aria-current=true] { outline:2px solid var(--ink); outline-offset:1px; }
+  .others { display:grid; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); gap:.7rem .5rem; }
+  .others .frame { display:block; width:100%; aspect-ratio:4/3; }
+  .others small { display:block; margin-top:.2rem; color:var(--mute); }
   .tags { display:flex; flex-wrap:wrap; gap:.5rem; padding:.8rem clamp(.8rem,3vw,2rem) .2rem; }
 
   /* べた焼き。写真は切らずに、縦横の比のまま行に詰める */
@@ -36,6 +64,7 @@
   #tagrow:empty { display:none; }
   #acts { display:flex; gap:.6rem; }
   #acts button { min-width:7rem; }
+  @media (max-width:600px) { #shelf { width:100vw; margin:auto 0 0; padding-bottom:max(1.5rem, env(safe-area-inset-bottom)); border-width:1px 0 0; } }
   .step { font-size:1.3rem; min-width:52px; }
   @media (prefers-reduced-motion:no-preference) {
     .draw path { stroke-dasharray:1; animation:draw .32s ease-out; }
@@ -47,7 +76,8 @@
 <header><h1>写真を選ぶ</h1><a href="/post">投稿する</a></header>
 <nav class="stages" aria-label="段"></nav>
 <main></main>
-<dialog aria-label="写真">
+<dialog id="shelf" aria-label="束を選ぶ"></dialog>
+<dialog id="photo" aria-label="写真">
   <header><p></p><button type="button" id="close">閉じる</button></header>
   <div id="frame"><div></div></div>
   <footer>
@@ -60,11 +90,12 @@
 <div id="toast" popover="manual" role="status"></div>
 <script type="module">
 import { $, el, api, img, day, toast, stages } from '/common.js';
+import { openShelf, title } from '/shelf.js';
 const LABEL = { '': '候補', picked: '採用', posted: '投稿済み', skipped: '見送り' };
-let data = { photos: [], batches: [], tags: {} }, tab = LABEL[location.hash.slice(1)] ? location.hash.slice(1) : '', tagged = '', list = [], at = 0, busy = false;
+let data = { photos: [], batches: [], ids: [], tags: {} }, now = null, elsewhere = 0, tab = LABEL[location.hash.slice(1)] ? location.hash.slice(1) : '', tagged = '', list = [], at = 0, busy = false;
 
 // 候補の束には、その場で採用・見送りにした写真も印を付けて残す（どこまで見たかが分かる）
-const inTab = p => tab ? p.stage === tab : !!p.batch;
+const photosIn = tab => { if (tab) return data.photos.filter(p => p.stage === tab); const of = new Map(data.photos.map(p => [p.id, p])); return data.ids.map(i => of.get(i)).filter(Boolean); };
 const MARK = {
   picked: 'M12 52 C6 22 34 3 60 5 C88 7 99 30 94 56 C89 86 62 97 40 94 C16 91 5 70 11 44 C14 30 22 18 34 11',
   skipped: 'M6 94 C34 62 66 36 95 6',
@@ -82,6 +113,7 @@ function cell(p) {
   li.style.setProperty('--r', (p.w && p.h ? p.w / p.h : 1.5).toFixed(3));
   li.append(el('button', { type: 'button', ariaLabel: `${day(p)} ${LABEL[p.stage || '']}`, onclick: () => open(p) },
     el('img', { src: img(p, 480), alt: '', loading: 'lazy', decoding: 'async' })));
+  if (!tab) { li.nth = data.ids.indexOf(p.id) + 1; watch.observe(li); }
   if (!tab && MARK[p.stage]) li.append(mark(p.stage));
   const note = [p.edited && '加工版', ...p.tags.map(t => data.tags[t] || t)].filter(Boolean).join('、');
   if (note) li.append(el('small', { textContent: note }));
@@ -89,36 +121,55 @@ function cell(p) {
 }
 const sheet = ps => el('ul', { className: 'sheet' }, ...ps.map(cell));
 
+let counts;
 function paint() {
-  const n = s => data.photos.filter(p => s ? p.stage === s : p.batch && !p.stage).length;
-  stages($('nav.stages'), Object.entries(LABEL).map(([k, l]) => [k, l, n(k)]), tab, k => { tab = k; tagged = ''; history.replaceState(0, '', '#' + k); paint(); scrollTo(0, 0); });
-  list = data.photos.filter(p => inTab(p) && (!tagged || p.tags.includes(tagged)));
+  // 候補の数は、見終わっていない束に残っている、まだ決めていない写真
+  const n = s => s ? photosIn(s).length : elsewhere + (now && !now.done ? photosIn('').filter(p => !p.stage).length : 0);
+  if (now) now.took = photosIn('').filter(p => p.stage === 'picked' || p.stage === 'posted').length;
+  counts = () => stages($('nav.stages'), Object.entries(LABEL).map(([k, l]) => [k, l, n(k)]), tab, k => { tab = k; tagged = ''; history.replaceState(0, '', '#' + k); paint(); scrollTo(0, 0); });
+  counts();
+  list = photosIn(tab).filter(p => !tagged || p.tags.includes(tagged));
   const m = $('main'); m.replaceChildren();
   if (tab === 'picked') m.append(el('div', { className: 'tags' }, ...Object.entries(data.tags).map(([t, label]) =>
     el('button', { type: 'button', textContent: label, ariaPressed: String(t === tagged), onclick: () => { tagged = t === tagged ? '' : t; paint(); } }))));
   if (!list.length) return m.append(el('p', { className: 'empty', textContent: 'まだありません' }));
   if (tab) return m.append(sheet(list));
-  for (const b of data.batches) {
-    const ps = list.filter(p => p.batch === b.name);
-    if (ps.length) m.append(el('div', { className: 'batch' }, el('h2', { textContent: b.name }), el('p', { textContent: b.note || b.entry }),
-      el('button', { type: 'button', textContent: 'この束を閉じる', onclick: () => closeBatch(b) })), sheet(ps));
-  }
+  const i = data.batches.indexOf(now), turn = (t, b, label) => el('button', { type: 'button', className: 'turn', textContent: t, ariaLabel: label, disabled: !b, onclick: () => go(b) });
+  const done = el('button', { type: 'button', className: 'done', textContent: '見た', ariaPressed: String(now.done), onclick: () => save({ done: !now.done }) });
+  m.append(el('div', { className: 'batch' },
+    turn('‹', data.batches[i + 1], '前の束'),
+    el('button', { type: 'button', className: 'now', ariaHasPopup: 'dialog', onclick: () => openShelf($('#shelf'), data.batches, now, go) }, title(now), el('span', { textContent: `${now.n}枚` })),
+    turn('›', data.batches[i - 1], '次の束'), done,
+    ...(resume ? [el('button', { type: 'button', textContent: `${resume + 1}枚目から`, onclick: e => { e.currentTarget.remove(); $('.sheet').children[resume].scrollIntoView({ block: 'center' }); resume = 0; } })] : []),
+    el('p', { textContent: now.note || now.entry })), sheet(list));
 }
-async function closeBatch(b) {
-  const rest = data.photos.filter(p => p.batch === b.name && !p.stage).length;
-  if (rest && !confirm(`まだ決めていない写真が ${rest} 枚あります。閉じますか？`)) return;
-  try { await api('/api/close', { batch: b.name }); await load(); } catch (e) { toast(`閉じられませんでした：${e.message}`); }
-}
+const go = async b => { try { await flush(); await load(b.name); scrollTo(0, 0); } catch (e) { toast(`開けませんでした：${e.message}`); } };
 
-const dlg = $('dialog');
+// どこまで見たか: 一覧で画面に入ったか、大きく開いた写真のうち、いちばん先のもの。少しためてから送る
+let far = 0, timer = 0, resume = 0;
+const watch = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { watch.unobserve(e.target); reach(e.target.nth); } }), { threshold: .6 });
+function reach(n) {
+  if (tab || n <= Math.max(far, now.seen)) return;
+  far = n; timer ||= setTimeout(flush, 1500);
+}
+const flush = () => { clearTimeout(timer); timer = 0; const n = far; far = 0; return n ? save({ n }) : null; };
+async function save(body) {
+  const b = now, was = b.done;
+  try { Object.assign(b, await api('/api/seen', { batch: b.name, ...body })); } catch (e) { return toast(`見た印を保存できませんでした：${e.message}`); }
+  if (b === now && b.done !== was && !tab) { $('.batch .done').ariaPressed = String(b.done); counts(); }
+}
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+
+const dlg = $('#photo');
 function open(p) { at = list.indexOf(p); show(); dlg.showModal(); }
 function show(draw) {
   const p = list[at];
-  $('dialog header p').replaceChildren(day(p), el('span', { textContent: `${at + 1} / ${list.length}` }), el('span', { textContent: p.name }));
+  $('#photo header p').replaceChildren(day(p), el('span', { textContent: `${at + 1} / ${list.length}` }), el('span', { textContent: p.name }));
   $('#frame div').replaceChildren(el('img', { src: img(p, 1600), alt: `${day(p)} の写真` }));
   if (list[at + 1]) new Image().src = img(list[at + 1], 1600);
   $('#prev').disabled = !at; $('#next').disabled = at >= list.length - 1;
   controls(p);
+  if (!tab) reach(data.ids.indexOf(p.id) + 1);
 }
 function controls(p) {
   const b = (label, to, cls = '') => el('button', { type: 'button', textContent: label, className: cls, onclick: () => move(p, to) });
@@ -168,8 +219,15 @@ $('#frame').addEventListener('pointerup', e => {
 });
 $('#frame').addEventListener('dragstart', e => e.preventDefault());
 
-async function load() { data = await api('/api/photos'); paint(); }
-load().catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
+async function load(name) {
+  data = await api('/api/photos' + (name ? `?batch=${encodeURIComponent(name)}` : ''));
+  now = data.batches.find(b => b.name === data.batch) || null;
+  elsewhere = data.batches.reduce((n, b) => n + (b === now || b.done ? 0 : b.left), 0);
+  resume = now && !now.done && now.seen >= 9 && now.seen < now.n ? now.seen : 0;
+  if (name) history.replaceState(0, '', `?batch=${encodeURIComponent(now.name)}${location.hash}`);   // 読み直しても同じ束
+  paint();
+}
+load(new URLSearchParams(location.search).get('batch')).catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
 </script>
 </body>
 </html>

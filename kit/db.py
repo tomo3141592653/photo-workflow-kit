@@ -25,6 +25,8 @@ create table if not exists liked(id text primary key);
 create table if not exists batches(
   name text primary key, created real not null, entry text not null, note text not null default '',
   open int not null default 0, items text not null);
+-- 束をどこまで見たか（n は先頭からの枚数）。done は見終わった印
+create table if not exists progress(name text primary key, n int not null, done int not null);
 -- 見せた束の記録。束を片付けても残し、選び方ごとの採用数を数える（items は見せた写真、made はその前の枚数）
 create table if not exists shown(name text primary key, at real not null, entry text not null, made int not null, items text not null);
 create table if not exists passed(id text primary key, at real not null);

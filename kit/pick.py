@@ -74,7 +74,8 @@ def make(cfg, con, entry=None, today=None, log=print):
     done, bad = at("picked", "posted"), at("skipped")
     limit = time.time() - c["pass_days"] * 86400
     out = set(st) | {r["id"] for r in con.execute("select id from passed where at > ?", [limit])}
-    for b in con.execute("select items from batches"):   # まだ見せている束・下書きの写真も外す
+    # 下書きと、見終わっていない束の写真も外す（見終わった束の写真は、上の passed で日数だけ待つ）
+    for b in con.execute("select items from batches where name not in (select name from progress where done=1)"):
         out |= {x["id"] for x in json.loads(b["items"])}
     ok = np.array([i for i, r in enumerate(rows) if r["alive"] and r["id"] not in out and max(r["w"], r["h"]) >= c["min_long_side"]], int)
     liked = np.array([row_of[r["id"]] for r in con.execute("select id from liked") if r["id"] in row_of], int)
@@ -217,13 +218,53 @@ def stats(con):
     return [(ENTRIES.get(e, e), *t) for e, t in sorted(out.items())]
 
 
-def close(con, name):
-    """見終わった束を画面から外す。採用も見送りもしなかった写真は、しばらくして候補に戻る。見せていない下書きの写真は、すぐ戻る"""
-    b = batch(con, name)
-    done = {r["id"] for r in con.execute("select id from state where stage is not null")}
+def progress(con, name):
+    r = con.execute("select n, done from progress where name=?", [name]).fetchone()
+    return {"seen": r["n"], "done": bool(r["done"])} if r else {"seen": 0, "done": False}
+
+
+def seen(con, name, n=0, done=None):
+    """束を先頭から n 枚目まで見た。最後まで見たら、自動で見終わりにする。done で手でも付け外しできる。
+    見終わった束は開き直せる。採用も見送りもしなかった写真は、pass_days 日たつと候補に戻る"""
+    b, was = batch(con, name), progress(con, name)
+    if not b["open"]:
+        raise ValueError(f"束 {name} はまだ画面に出していません")
+    total = len(b["items"])
+    n = max(was["seen"], min(n, total))
+    # 手で外したあとは、見直しても勝手に付けない
+    now = was["done"] or was["seen"] < n == total if done is None else done
+    if now and not was["done"]:
+        _pass(con, b)
+    con.execute("insert or replace into progress values(?,?,?)", [name, n, int(now)])
+    con.commit()
+    return {"seen": n, "done": bool(now)}
+
+
+def _pass(con, b):
+    stage = {r["id"] for r in con.execute("select id from state where stage is not null")}
     con.executemany("insert or replace into passed values(?,?)",
-                    [(x["id"], time.time()) for x in b["items"] if b["open"] and x["id"] not in done])
+                    [(x["id"], time.time()) for x in b["items"] if x["id"] not in stage])
+
+
+def shelf(con):
+    """画面に出している束の一覧（新しい順）。写真そのものは、開いた束の分だけ別に読む"""
+    stage = {r["id"]: r["stage"] for r in con.execute("select id, stage from state where stage is not null")}
+    out = []
+    for b in con.execute("select * from batches where open=1 order by created desc").fetchall():
+        ids = [x["id"] for x in json.loads(b["items"])]
+        took = [i for i in ids if stage.get(i) in ("picked", "posted")]
+        out.append({"name": b["name"], "note": b["note"], "entry": ENTRIES.get(b["entry"], b["entry"]), "n": len(ids), "took": len(took),
+                    "left": sum(i not in stage for i in ids), "cover": (took or ids or [None])[0]} | progress(con, b["name"]))
+    return out
+
+
+def close(con, name):
+    """束を画面から消す。採用も見送りもしなかった写真は、しばらくして候補に戻る。見せていない下書きの写真は、すぐ戻る"""
+    b = batch(con, name)
+    if b["open"] and not progress(con, name)["done"]:
+        _pass(con, b)
     con.execute("delete from batches where name=?", [name])
+    con.execute("delete from progress where name=?", [name])
     con.commit()
 
 

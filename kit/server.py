@@ -32,36 +32,34 @@ def _items(rows, posts):
     return [{"id": r["id"], "taken": r["taken"], "name": r["path"].replace("\\", "/").rsplit("/", 1)[-1],
              "w": r["w"], "h": r["h"], "stage": r["stage"], "tags": json.loads(r["tags"] or "[]"), "title": r["title"] or "",
              "v": _edited_key(r["edited"]) if r["edited"] and os.path.exists(r["edited"]) else "",
-             "edited": bool(r["edited"]), "posts": posts.get(r["id"], {}), "batch": r["batch"]} for r in rows]
+             "edited": bool(r["edited"]), "posts": posts.get(r["id"], {})} for r in rows]
 
 
-def photos(cfg, con):
-    """画面に出す写真の全部: 出している束の候補と、段に入っている写真"""
-    q = "select p.id, p.path, p.taken, p.w, p.h, s.stage, s.tags, s.title, s.edited, ? as batch from photos p left join state s on s.id=p.id where p.id=?"
-    out, seen, batches = [], set(), []
-    for b in con.execute("select * from batches where open=1 order by created desc").fetchall():
-        ids = [x["id"] for x in json.loads(b["items"])]
-        batches.append({"name": b["name"], "note": b["note"], "entry": pick.ENTRIES.get(b["entry"], b["entry"])})
-        for i in ids:
-            if i not in seen:
-                seen.add(i)
-                out += con.execute(q, [b["name"], i]).fetchall()
-    for r in con.execute("select id from state where stage is not null order by at desc").fetchall():
-        if r["id"] not in seen:
-            out += con.execute(q, ["", r["id"]]).fetchall()
+def photos(cfg, con, name=None):
+    """画面に出す写真: 開いている束（name。無ければいちばん新しい束）の候補と、段に入っている写真"""
+    q = "select p.id, p.path, p.taken, p.w, p.h, s.stage, s.tags, s.title, s.edited from photos p left join state s on s.id=p.id where p.id=?"
+    shelf = pick.shelf(con)
+    name = name if name in {b["name"] for b in shelf} else shelf[0]["name"] if shelf else None
+    ids = [x["id"] for x in pick.batch(con, name)["items"]] if name else []
+    stage = [r["id"] for r in con.execute("select id from state where stage is not null order by at desc")]
+    out = [r for i in dict.fromkeys(ids + stage) for r in con.execute(q, [i])]
     posts = {}
     for r in con.execute("select id, publisher, url from posts"):
         posts.setdefault(r["id"], {})[r["publisher"]] = r["url"] or ""
-    return {"batches": batches, "photos": _items(out, posts), "tags": cfg["tags"], "block": publish.BLOCK,
+    return {"batches": shelf, "batch": name, "ids": ids, "photos": _items(out, posts), "tags": cfg["tags"], "block": publish.BLOCK,
             "near": cfg["pick"]["same_scene"],
             "publishers": [{"name": n, "label": getattr(publish.backend(n), "LABEL", n)} for n in cfg["publishers"]]}
 
 
 def act(cfg, con, path, b):
     pid = str(b.get("id", ""))
-    if path == "/api/close":
-        pick.close(con, str(b.get("batch", "")))
-        return {}
+    if path == "/api/seen":
+        n, done = b.get("n", 0), b.get("done")
+        if type(n) is not int or n < 0 or done not in (None, True, False):
+            raise ValueError("見た枚数の形が違います")
+        if (name := str(b.get("batch", ""))) not in {r["name"] for r in con.execute("select name from batches")}:
+            raise ValueError("束がありません")
+        return pick.seen(con, name, n, done)
     if not ID.fullmatch(pid):
         raise ValueError("写真の番号が変です")
     if path == "/api/stage":
@@ -148,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path, q = unquote(u.path), {k: v[0] for k, v in parse_qs(u.query).items()}
         if path == "/api/photos":
-            return self._send(200, photos(self.cfg, con))
+            return self._send(200, photos(self.cfg, con, q.get("batch")))
         if path == "/api/nearest":
             return self._send(200, {"items": [{"id": i, "sim": s} for i, s in pick.nearest(self.cfg, con, q.get("id", ""))]})
         if m := re.fullmatch(r"/img/([0-9a-f]{16})/(480|1600)", path):

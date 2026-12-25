@@ -20,6 +20,7 @@
 import argparse
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import config, db, embed, export, index, learn, match, pick, stars
@@ -125,13 +126,14 @@ def demo():
     conf = root / "config.toml"
     if not conf.exists():
         d.make(root / "photos")
-        conf.write_text('photo_dirs = ["photos"]\n[pick]\nmin_long_side = 1000\nkinds = 12\nper_kind = 5\n', encoding="utf-8")
+        conf.write_text('photo_dirs = ["photos"]\n[pick]\nmin_long_side = 1000\nkinds = 12\nper_kind = 3\n', encoding="utf-8")
     cfg = config.load(conf)
     con = db.connect(cfg)
     index.scan(cfg, con)
     embed.build(cfg, con)
     if not con.execute("select 1 from batches").fetchone():
-        pick.keep(con, pick.make(cfg, con))
+        for ago in (2, 1, 0):   # 束を切り替えられるように、3日分
+            pick.keep(con, pick.make(cfg, con, today=date.today() - timedelta(ago)))
     con.close()
     serve(cfg)
 
