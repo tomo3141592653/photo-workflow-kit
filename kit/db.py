@@ -25,6 +25,8 @@ create table if not exists liked(id text primary key);
 create table if not exists batches(
   name text primary key, created real not null, entry text not null, note text not null default '',
   open int not null default 0, items text not null);
+-- 見せた束の記録。束を片付けても残し、選び方ごとの採用数を数える（items は見せた写真、made はその前の枚数）
+create table if not exists shown(name text primary key, at real not null, entry text not null, made int not null, items text not null);
 create table if not exists passed(id text primary key, at real not null);
 """
 
@@ -74,6 +76,16 @@ def set_stage(con, pid, stage):
     con.execute("""insert into state(id, stage, at) values(?,?,?) on conflict(id) do update set
         stage=excluded.stage, at=excluded.at""", [pid, stage, time.time()])
     con.commit()
+
+
+def backup(con, folder):
+    """台帳の控え。動いている間でも、途中の状態にならない"""
+    folder.mkdir(parents=True, exist_ok=True)
+    p = folder / time.strftime("kit-%Y%m%d-%H%M%S.sqlite")
+    to = sqlite3.connect(p)
+    con.backup(to)
+    to.close()
+    return p
 
 
 def set_fields(con, pid, **kw):

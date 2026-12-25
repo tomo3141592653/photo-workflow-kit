@@ -11,6 +11,8 @@
   python -m kit look 束 番号…              2 迷う写真だけを大きく並べ直す
   python -m kit keep 束 番号… | --all      2 残す番号を決めて、採用の画面に出す
   python -m kit close 束                   見終わった束・使わない下書きを片付ける
+  python -m kit stats                      選び方ごとに、見せた枚数と採用された枚数
+  python -m kit backup フォルダ            台帳の控えを取る
   python -m kit serve                      3・4 採用の画面と投稿の画面
   python -m kit export フォルダ [--tag edit]   採用した写真の写しを作る（現像ソフト用）
   python -m kit edited 写真の番号 ファイル  加工版を結び付ける（投稿には加工版を使う）
@@ -29,7 +31,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
-    for name in ("demo", "embed", "learn", "serve", "stars"):
+    for name in ("demo", "embed", "learn", "serve", "stars", "stats"):
         sub.add_parser(name)
     p = sub.add_parser("scan"); p.add_argument("--fewer", action="store_true", help="写真が大きく減っていても続ける")
     p = sub.add_parser("posted"); p.add_argument("folder", type=Path)
@@ -39,6 +41,7 @@ def main(argv=None):
     p = sub.add_parser("look"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="+")
     p = sub.add_parser("keep"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="*")
     p.add_argument("--all", action="store_true"); p.add_argument("--note", default="")
+    p = sub.add_parser("backup"); p.add_argument("folder", type=Path)
     p = sub.add_parser("close"); p.add_argument("batch")
     p = sub.add_parser("export"); p.add_argument("folder", type=Path); p.add_argument("--tag", help="config.toml の [tags] の左側の名前")
     p = sub.add_parser("edited"); p.add_argument("id"); p.add_argument("file", type=Path)
@@ -85,6 +88,11 @@ def main(argv=None):
         if bool(a.numbers) == a.all:
             ap.error("残す番号か --all のどちらかを渡してください")
         print(f"{pick.keep(con, a.batch, None if a.all else a.numbers, a.note)} 枚を画面に出しました")
+    elif a.cmd == "stats":
+        for name, n, made, seen, took in pick.stats(con):
+            print(f"{name}: 束 {n}、作った {made} 枚、見せた {seen} 枚、採用 {took} 枚" + (f"（{took / seen:.1%}）" if seen else ""))
+    elif a.cmd == "backup":
+        print(db.backup(con, a.folder))
     elif a.cmd == "close":
         pick.close(con, a.batch)
     elif a.cmd == "export":

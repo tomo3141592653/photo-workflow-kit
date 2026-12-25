@@ -117,7 +117,7 @@ def make(cfg, con, entry=None, today=None, log=print):
     if not items:
         raise SystemExit("候補にできる写真が残っていません（config.toml の pass_days を短くするか、min_long_side と same_photo を見直してください）")
     n, name = 1, today.isoformat()
-    while con.execute("select 1 from batches where name=?", [name]).fetchone():
+    while con.execute("select 1 from batches where name=? union select 1 from shown where name=?", [name, name]).fetchone():
         n += 1
         name = f"{today.isoformat()}-{n}"
     items = [{"id": rows[i]["id"], "kind": k} for k, i in items]
@@ -200,16 +200,29 @@ def keep(con, name, numbers=None, note=""):
     con.executemany("insert or replace into passed values(?,?)", [(i, time.time()) for i in left])
     con.execute("update batches set items=?, open=1, note=? where name=?",
                 [json.dumps([b["items"][n] for n in nums]), note, name])
+    con.execute("insert into shown values(?,?,?,?,?)",
+                [name, time.time(), b["entry"], len(b["items"]), json.dumps([b["items"][n]["id"] for n in nums])])
     con.commit()
     return len(nums)
 
 
+def stats(con):
+    """選び方ごとの [(選び方, 束の数, 作った枚数, 見せた枚数, 今までに採用された枚数)]。採用は何日もあとに決まることもあるので、今の段と突き合わせる"""
+    took = {r["id"] for r in con.execute("select id from state where stage in ('picked', 'posted')")}
+    out = {}
+    for r in con.execute("select * from shown"):
+        ids, t = json.loads(r["items"]), out.setdefault(r["entry"], [0, 0, 0, 0])
+        for k, v in enumerate((1, r["made"], len(ids), sum(i in took for i in ids))):
+            t[k] += v
+    return [(ENTRIES.get(e, e), *t) for e, t in sorted(out.items())]
+
+
 def close(con, name):
-    """見終わった束を画面から外す。採用も見送りもしなかった写真は、しばらくして候補に戻る"""
+    """見終わった束を画面から外す。採用も見送りもしなかった写真は、しばらくして候補に戻る。見せていない下書きの写真は、すぐ戻る"""
     b = batch(con, name)
     done = {r["id"] for r in con.execute("select id from state where stage is not null")}
     con.executemany("insert or replace into passed values(?,?)",
-                    [(x["id"], time.time()) for x in b["items"] if x["id"] not in done])
+                    [(x["id"], time.time()) for x in b["items"] if b["open"] and x["id"] not in done])
     con.execute("delete from batches where name=?", [name])
     con.commit()
 

@@ -616,3 +616,25 @@ def test_stars_teach_but_stay_candidates(kit, pictures):
     with pytest.raises(SystemExit):
         stars.read(cfg, con)
     assert con.execute("select count(*) from liked").fetchone()[0] == 25
+
+
+def test_results_survive_closing_and_drafts_come_back(kit, pictures, tmp_path):
+    cfg, con, _ = kit
+    cfg["photo_dirs"] = [pictures]
+    build(cfg, con)
+    quiet = lambda *_: None
+    draft = pick.make(cfg, con, "random", date(2026, 1, 1), quiet)
+    pick.close(con, draft)   # 見せていない下書き
+    assert con.execute("select count(*) from passed").fetchone()[0] == 0
+    name = pick.make(cfg, con, "random", date(2026, 1, 1), quiet)
+    made = len(pick.batch(con, name)["items"])
+    pick.keep(con, name, [0, 1, 2])
+    first = pick.batch(con, name)["items"][0]["id"]
+    pick.close(con, name)
+    db.set_stage(con, first, "picked")   # 片付けたあとで採用が決まる
+    assert [r[1:] for r in pick.stats(con)] == [(1, made, 3, 1)]
+    assert pick.make(cfg, con, "random", date(2026, 1, 1), quiet) != name   # 記録のある名前は使い回さない
+    p = db.backup(con, tmp_path / "backup")
+    import sqlite3
+    with sqlite3.connect(p) as c:
+        assert c.execute("select stage from state where id=?", [first]).fetchone()[0] == "picked"
