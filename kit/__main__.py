@@ -4,6 +4,7 @@
   python -m kit scan                       1 写真の置き場を見て台帳を作る
   python -m kit posted フォルダ            1 この道具を使う前に公開した写真を、投稿済みとして入れる（scan のあと）
   python -m kit embed                      1 特徴を付ける
+  python -m kit learn                      2 好みのモデルを学ばせる（出した写真がたまってから）
   python -m kit pick [--entry 名前]        2 束の下書きと、番号付きの一覧の画像を作る
   python -m kit look 束 番号…              2 迷う写真だけを大きく並べ直す
   python -m kit keep 束 番号… | --all      2 残す番号を決めて、採用の画面に出す
@@ -17,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, db, embed, export, index, pick
+from . import config, db, embed, export, index, learn, pick
 
 
 def main(argv=None):
@@ -26,7 +27,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
-    for name in ("demo", "embed", "serve"):
+    for name in ("demo", "embed", "learn", "serve"):
         sub.add_parser(name)
     p = sub.add_parser("scan"); p.add_argument("--fewer", action="store_true", help="写真が大きく減っていても続ける")
     p = sub.add_parser("posted"); p.add_argument("folder", type=Path)
@@ -56,6 +57,8 @@ def main(argv=None):
         print(f"{n} 枚を投稿済みにしました")
     elif a.cmd == "embed":
         embed.build(cfg, con)
+    elif a.cmd == "learn":
+        learn.run(cfg, con)
     elif a.cmd == "pick":
         for f in pick.sheets(cfg, con, pick.make(cfg, con, a.entry)):
             print(f)

@@ -51,6 +51,7 @@
 
 1. [docs/1-organize.md](docs/1-organize.md) 台帳、同じ写真の見分け方
 2. [docs/2-pick.md](docs/2-pick.md) 減らし方、目で見る基準、好みの学び方
+   - [docs/2b-learn.md](docs/2b-learn.md) 出した写真がたまってから、その人専用のモデルを学ばせる
 3. [docs/3-choose.md](docs/3-choose.md) 採用の画面、段とタグ
 4. [docs/4-post.md](docs/4-post.md) 投稿先の部品、投稿の前の見比べ
 5. [docs/5-site.md](docs/5-site.md) 見せるページ
@@ -62,6 +63,7 @@
 kit/index.py       写真の置き場 → 台帳
 kit/embed.py       写真 → 特徴。simple は動作確認用、ふだんは clip
 kit/pick.py        台帳 → 束 → 番号付きの一覧の画像 → 残した束
+kit/learn.py       出した写真 → 好みのモデル
 kit/db.py          台帳の形と、段の移動
 kit/server.py      採用・投稿の画面の API
 kit/publish.py     投稿の手順。投稿先ごとの違いは kit/publishers/ に閉じ込める

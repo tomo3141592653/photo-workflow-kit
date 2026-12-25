@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageCms
 
-from kit import config, db, demo, embed, export, images, index, pick, publish, server
+from kit import config, db, demo, embed, export, images, index, learn, pick, publish, server
 
 
 def shot(path, taken="2020:01:02 03:04:05", color=(200, 30, 30), size=(300, 200), gps=False):
@@ -200,6 +200,54 @@ def test_taste_prefers_what_was_picked():
     s = pick.taste(X, np.arange(30), np.arange(60, 70), rng)
     assert s[30:60].mean() > s[70:].mean() + 1
     assert pick.taste(X, np.arange(5), np.array([], int), rng) is None
+
+
+def album(rng, days, signal):
+    """1日ごとに場面が違い、その日の中で signal の向きに強い2枚を出したことにする"""
+    X, taken, stage = [], [], []
+    for d in range(days):
+        x = rng.normal(0, 1, 12) + rng.normal(0, .6, (20, 12))
+        order = np.argsort(-(x @ signal)) if signal is not None else rng.permutation(20)
+        X.append(x)
+        taken += [f"{2000 + d // 300}-{d % 300 // 28 + 1:02d}-{d % 28 + 1:02d} 10:00:00"] * 20
+        stage += ["posted" if i in order[:2] else None for i in range(20)]
+    return embed.unit(np.vstack(X).astype(np.float32)), taken, stage
+
+
+def test_learns_the_choice_within_a_day():
+    rng = np.random.default_rng(1)
+    w, report = learn.train(*album(rng, 100, np.eye(12)[0]), log=lambda *_: None)
+    assert w is not None and report["rank"] < .2 and np.argmax(w) == 0
+
+
+def test_does_not_keep_a_model_that_does_not_work():
+    rng = np.random.default_rng(1)
+    w, report = learn.train(*album(rng, 100, None), log=lambda *_: None)
+    assert w is None and report["high"] >= .5
+    assert learn.train(*album(rng, 10, None), log=lambda *_: None) == (None, None)
+
+
+def test_days_leave_out_near_copies_and_undecided():
+    X = np.eye(14, dtype=np.float32)
+    X[1] = X[0]   # 出した写真の書き出し
+    stage = ["posted", None, "picked"] + [None] * 11
+    d, = learn.days_of(X, ["2020-01-01 10:00:00"] * 14, stage)
+    assert list(d["pos"]) == [0] and list(d["neg"]) == list(range(3, 14))
+
+
+def test_gradient_is_right():
+    """学習の式の傾きを、少しずらした値から求めたものと比べる"""
+    from scipy.optimize import check_grad
+    import scipy.optimize as so
+    X, taken, stage = album(np.random.default_rng(2), 6, np.eye(12)[0])
+    got = {}
+    real, so.minimize = so.minimize, lambda f, x0, **k: got.update(f=f) or real(f, x0, **k)
+    try:
+        learn.fit(X, learn.days_of(X, taken, stage), np.array([0, 1]), np.array([2, 3, 4]), .01)
+    finally:
+        so.minimize = real
+    x = np.random.default_rng(3).normal(0, 1, 12)
+    assert check_grad(lambda w: got["f"](w)[0], lambda w: got["f"](w)[1], x) < 1e-4
 
 
 def test_like_posted_uses_time_for_the_same_scene():

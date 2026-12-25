@@ -9,13 +9,14 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import embed, images
+from . import embed, images, learn
 
 # 毎日同じ入口で上から取ると、良い写真から使い切って束が弱くなる。日替わりで回す
 ENTRIES = {
     "taste": "好みの点が高い順",
     "year": "くじで決めた1年の中で、好みの点が高い順",
     "novelty": "好みの点が上位半分のうち、公開した写真に似ていない順",
+    "learned": "学ばせた好みのモデル（learn）の点が高い順",
     "random": "好みの点が下位3割に入らない写真から無作為",
 }
 COLD = "無作為（採用がたまるまで）"
@@ -77,7 +78,10 @@ def make(cfg, con, entry=None, today=None, log=print):
         out |= {x["id"] for x in json.loads(b["items"])}
     ok = np.array([i for i, r in enumerate(rows) if r["alive"] and r["id"] not in out and max(r["w"], r["h"]) >= c["min_long_side"]], int)
     log(f"台帳 {len(rows)} 枚 → まだ見せていない写真 {len(ok)} 枚")
-    score = taste(X, done, bad, rng)
+    learned = learn.score(cfg, X) if entry == "learned" else None
+    if entry == "learned" and learned is None:
+        entry = "taste"   # まだ学ばせていない
+    score = learned if learned is not None else taste(X, done, bad, rng)
     if score is None:
         entry, score = COLD, rng.random(len(rows))
         log(f"採用が {MIN_POSITIVE} 枚たまるまでは無作為に選びます（今 {len(done)} 枚）")
