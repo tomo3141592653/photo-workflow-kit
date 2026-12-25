@@ -47,5 +47,5 @@ print = "プリント候補"
 [server]
 host = "127.0.0.1"
 port = 8765
-# 127.0.0.1 と localhost のほかに、この画面を開くときのホスト名（VPN の中の名前など）
+# 127.0.0.1 と localhost のほかに、この画面を開くときのホスト名（VPN の中の名前など。例 ["my-pc.example.ts.net"]）
 allowed_hosts = []
