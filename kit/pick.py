@@ -46,8 +46,8 @@ def taste(X, good, bad, rng):
     return X @ m.coef_[0] + m.intercept_[0]
 
 
-def like_posted(cfg, X, rows, i, done):
-    """公開・採用した写真（done: 行番号）と同じ写真か、同じ場面の別のコマか"""
+def same_as(cfg, X, rows, i, done):
+    """done（行番号）のどれかと同じ写真か、同じ場面の別のコマか。似ているだけで時刻が離れていれば、別の写真"""
     if not len(done):
         return False
     c, s = cfg["pick"], X[done] @ X[i]
@@ -81,6 +81,8 @@ def make(cfg, con, entry=None, today=None, log=print):
     learned = learn.score(cfg, X) if entry == "learned" else None
     if entry == "learned" and learned is None:
         entry = "taste"   # まだ学ばせていない
+    if n := con.execute("select count(*) from photos where alive=1 and max(w, h) between 1 and ?", [c["min_long_side"] - 1]).fetchone()[0]:
+        log(f"長い辺が {c['min_long_side']} より小さい写真 {n} 枚は候補にしません（min_long_side）")
     score = learned if learned is not None else taste(X, done, bad, rng)
     if score is None:
         entry, score = COLD, rng.random(len(rows))
@@ -104,11 +106,11 @@ def make(cfg, con, entry=None, today=None, log=print):
         ok = ok[score[ok] >= np.quantile(score[ok], 0.3)]
         score = rng.random(len(rows))
     ok = ok[np.argsort(-score[ok])]
-    keep = np.array([i for i in ok[:16000] if not like_posted(cfg, X, rows, i, done)], int)
+    keep = np.array([i for i in ok[:16000] if not same_as(cfg, X, rows, i, done)], int)
     log(f"公開・採用した写真に似たものを外して {len(keep)} 枚")
     items = _by_kind(cfg, X, rows, keep)
     if not items:
-        raise SystemExit("候補にできる写真が残っていません")
+        raise SystemExit("候補にできる写真が残っていません（config.toml の pass_days を短くするか、min_long_side と same_photo を見直してください）")
     n, name = 1, today.isoformat()
     while con.execute("select 1 from batches where name=?", [name]).fetchone():
         n += 1
@@ -121,7 +123,7 @@ def make(cfg, con, entry=None, today=None, log=print):
 
 
 def _by_kind(cfg, X, rows, keep):
-    """見た目の種類に分け、種類ごとに上限まで。点の順だけだと同じような写真（多くは顔）で埋まる"""
+    """見た目の種類に分け、種類ごとに上限まで。点の順だけだと同じような写真（人をよく撮る人なら顔）で埋まる"""
     from sklearn.cluster import KMeans
     c = cfg["pick"]
     if not len(keep):
@@ -130,15 +132,15 @@ def _by_kind(cfg, X, rows, keep):
     kind = KMeans(k, n_init=3, random_state=0).fit(X[keep]).labels_
     out = []
     for q in range(k):
-        got, days = [], set()
+        got, days = [], {}
         for i in keep[kind == q]:   # keep は点の高い順
             day = (rows[i]["taken"] or "")[:10]
-            if day and day in days:
-                continue            # 同じ日の写真は種類ごとに1枚
-            if got and (X[got] @ X[i]).max() >= c["same_scene"]:
-                continue
+            if day and c["per_day"] and days.get(day, 0) >= c["per_day"]:
+                continue            # 1日にたくさん撮った日で埋まらないように
+            if same_as(cfg, X, rows, i, np.array(got, int)):
+                continue            # 束の中どうしでも、同じ写真・同じ場面は1枚
             got.append(i)
-            days.add(day)
+            days[day] = days.get(day, 0) + 1
             if len(got) >= c["per_kind"]:
                 break
         out += [(q, i) for i in got]

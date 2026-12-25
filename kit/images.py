@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageCms, ImageOps
 
 PICTURE = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".heic", ".heif"}
-RAW = {".arw", ".nef", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2"}
+RAW = {".arw", ".nef", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".nrw", ".3fr", ".iiq"}
 
 try:
     import pillow_heif
@@ -57,7 +57,8 @@ def info(path):
             return "", r.sizes.width, r.sizes.height
     with Image.open(path) as im:
         ex = im.getexif()
-        taken = _clean(ex.get_ifd(0x8769).get(0x9003) or ex.get(0x0132))
+        # 更新日時（0x0132）は使わない。スキャンや書き出しをした日が、撮影日になってしまう
+        taken = _clean(ex.get_ifd(0x8769).get(0x9003))
         w, h = im.size
         return (taken, h, w) if ex.get(0x0112, 1) >= 5 else (taken, w, h)
 

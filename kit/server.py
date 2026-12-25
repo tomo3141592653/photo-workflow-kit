@@ -12,7 +12,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import db, images, pick, publish
 from .config import ROOT
 
-TAGS = ["編集が要る", publish.BLOCK, "プリント候補"]
 # OS の設定に任せると、Windows で .js が文字として送られて動かないことがある
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".json": "application/json; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
@@ -36,7 +35,7 @@ def _items(rows):
              "edited": bool(r["edited"]), "url": r["url"], "batch": r["batch"]} for r in rows]
 
 
-def photos(con):
+def photos(cfg, con):
     """画面に出す写真の全部: 出している束の候補と、段に入っている写真"""
     q = "select p.id, p.path, p.taken, p.w, p.h, s.stage, s.tags, s.title, s.edited, s.url, ? as batch from photos p left join state s on s.id=p.id where p.id=?"
     out, seen, batches = [], set(), []
@@ -50,7 +49,8 @@ def photos(con):
     for r in con.execute("select id from state where stage is not null order by at desc").fetchall():
         if r["id"] not in seen:
             out += con.execute(q, ["", r["id"]]).fetchall()
-    return {"batches": batches, "photos": _items(out), "tags": TAGS, "block": publish.BLOCK}
+    return {"batches": batches, "photos": _items(out), "tags": cfg["tags"], "block": publish.BLOCK,
+            "near": cfg["pick"]["same_scene"]}
 
 
 def act(cfg, con, path, b):
@@ -68,10 +68,9 @@ def act(cfg, con, path, b):
     elif path == "/api/tags":
         # 一覧を丸ごと受け取ると、開いたままの古い画面が、ほかで付けたタグを消してしまう
         t, s = b.get("tag"), db.state(con, pid)
-        if t not in TAGS:
-            raise ValueError(f"タグは {', '.join(TAGS)} のどれかです")
-        tags = {*(s["tags"] if s else []), t} if b.get("on") else {*(s["tags"] if s else [])} - {t}
-        tags = [x for x in TAGS if x in tags]
+        if t not in cfg["tags"]:
+            raise ValueError(f"タグは {', '.join(cfg['tags'])} のどれかです")
+        tags = [x for x in (s["tags"] if s else []) if x != t] + ([t] if b.get("on") else [])
         db.set_fields(con, pid, tags=tags)
         return {"tags": tags}
     elif path == "/api/title":
@@ -142,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path, q = unquote(u.path), {k: v[0] for k, v in parse_qs(u.query).items()}
         if path == "/api/photos":
-            return self._send(200, photos(con))
+            return self._send(200, photos(self.cfg, con))
         if path == "/api/nearest":
             return self._send(200, {"items": [{"id": i, "sim": s} for i, s in pick.nearest(self.cfg, con, q.get("id", ""))]})
         if m := re.fullmatch(r"/img/([0-9a-f]{16})/(480|1600)", path):

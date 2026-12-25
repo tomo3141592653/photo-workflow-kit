@@ -4,7 +4,7 @@ import re
 
 from . import db, images
 
-BLOCK = "許可待ち"   # このタグが付いている写真は投稿しない（写っている人の了解がまだ、など）
+BLOCK = "hold"   # このタグが付いている写真は投稿しない（写っている人の了解がまだ、など）
 
 
 def backend(cfg):
@@ -19,7 +19,7 @@ def post(cfg, con, pid):
     if not s or s["stage"] != "picked":
         raise ValueError("採用の写真だけ投稿できます")
     if BLOCK in s["tags"]:
-        raise ValueError(f"「{BLOCK}」が付いています")
+        raise ValueError(f"「{cfg['tags'][BLOCK]}」が付いています")
     im = images.load(s["edited"] or p["path"])
     # 投稿先へ渡すのは画素だけの JPEG。位置情報や機材の番号は入らない
     make = lambda long_side: images.jpeg(im, long_side, cfg["publish"]["quality"])

@@ -13,9 +13,10 @@ import numpy as np
 
 MIN_DAYS = 50          # 出した写真のある日が、これより少なければ学ばせない
 MAX_REST = 300         # 1日に比べる、出さなかった写真の上限
-SAME = 0.95            # 出した写真とこれ以上似ている同じ日のコマは、悪い例にしない（連写の隣や、書き出した写し）
+SAME = 0.95            # 出した写真とこれ以上似ている同じ日のコマは、悪い例にしない（連写の隣や、書き出した写し）。特徴を替えたら決め直す
+MIN_REST = 8           # 出さなかった写真がこれより少ない日は数えない
 STRENGTHS = (1e-4, 1e-3, 1e-2, 1e-1)   # 重みを小さく保つ強さ。大きいほど、覚え込みにくい
-MARKS = 0.3            # 採用・見送りの印の重み。上げると印は当たるが、同じ日の中で選ぶ力が落ちる
+MARKS = 0.3            # 採用・見送りの印の重み。1人の写真で決めた値なので、印がたまったら試し直す（docs/2b-learn.md）。上げると印は当たるが、同じ日の中で選ぶ力が落ちる
 
 
 def days_of(X, taken, stage, seed=0):
@@ -31,7 +32,7 @@ def days_of(X, taken, stage, seed=0):
         neg = np.array([i for i in idx if stage[i] in (None, "skipped")], int)
         if len(pos) and len(neg):
             neg = neg[(X[neg] @ X[pos].T).max(1) < SAME]
-        if len(pos) and len(neg) >= 8:
+        if len(pos) and len(neg) >= MIN_REST:
             out.append({"day": day, "pos": pos, "neg": np.sort(rng.permutation(neg)[:MAX_REST])})
     return out
 
@@ -81,6 +82,7 @@ def train(X, taken, stage, log=print):
     days = days_of(X, taken, stage)
     log(f"出した写真のある日 {len(days)} 日、出した写真 {sum(len(d['pos']) for d in days)} 枚、出さなかった写真 {sum(len(d['neg']) for d in days)} 枚")
     if len(days) < MIN_DAYS:
+        log(f"数えるのは、出した写真が1枚以上、出さなかった写真が {MIN_REST} 枚以上ある日だけです")
         log(f"{MIN_DAYS} 日たまるまでは、簡単な分類器を使ってください")
         return None, None
     a, b = int(len(days) * .64), int(len(days) * .8)

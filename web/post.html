@@ -37,7 +37,7 @@ function near(p, host) {
   api(`/api/nearest?id=${p.id}`).then(({ items }) => {
     if (!items.length) return;
     host.append(el('h2', { textContent: '投稿済みの似た写真' }), el('div', { className: 'near' }, ...items.map(({ id, sim }) =>
-      el('figure', { className: sim >= .9 ? 'close' : '' }, el('img', { src: img(data.photos.find(q => q.id === id) || { id }, 480), alt: '', loading: 'lazy' }),
+      el('figure', { className: sim >= data.near ? 'close' : '' }, el('img', { src: img(data.photos.find(q => q.id === id) || { id }, 480), alt: '', loading: 'lazy' }),
         el('figcaption', { textContent: sim.toFixed(2) })))));
   }).catch(e => host.append(el('p', { className: 'stop', textContent: `似た写真を調べられませんでした：${e.message}` })));
 }
@@ -57,7 +57,7 @@ function card(p) {
     t.onchange = () => save().catch(e => toast(`題を保存できませんでした：${e.message}`));
     const blocked = p.tags.includes(data.block);
     const go = el('button', { type: 'button', className: 'main', textContent: '投稿する', disabled: blocked, onclick: () => run(go, '/api/post', '投稿しました') });
-    side.append(el('label', {}, '題', t), ...(blocked ? [el('p', { className: 'stop', textContent: data.block })] : []), go);
+    side.append(el('label', {}, '題', t), ...(blocked ? [el('p', { className: 'stop', textContent: data.tags[data.block] })] : []), go);
     // 画面に入ってから調べる（採用が多いと一度に重い）
     new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { o.disconnect(); near(p, side); } }, { rootMargin: '300px' }).observe(side);
   } else {

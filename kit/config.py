@@ -18,6 +18,11 @@ def load(path=None):
                 if k == mine.get("publisher") and isinstance(v, dict):
                     c[k] = v   # 投稿先の部品の設定
                     continue
+                if k == "tags":
+                    if "hold" not in v:
+                        raise SystemExit(f"{path}: [tags] に hold が要ります（投稿を止める印）")
+                    c[k] = v
+                    continue
                 if k not in c:
                     raise SystemExit(f"{path}: 知らない項目です: {k}")
                 if isinstance(v, dict):

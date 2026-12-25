@@ -12,7 +12,8 @@ export async function api(path, body) {
   return j;
 }
 export const img = (p, size) => `/img/${p.id}/${size}?v=${p.v || ''}`;
-export const day = p => (p.taken || '').slice(0, 10).replaceAll('-', '.') || '撮影日不明';
+// 日付の形は <html lang> の言語に合わせる
+export const day = p => p.taken ? new Date(p.taken.slice(0, 10) + 'T00:00').toLocaleDateString(document.documentElement.lang) : '撮影日不明';
 let timer;
 export function toast(text, label, fn) {
   const t = $('#toast');

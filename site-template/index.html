@@ -34,10 +34,10 @@ try {
   photos.forEach((p, i) => {
     const f = document.createElement('figure'), im = new Image(p.w, p.h), c = document.createElement('figcaption');
     f.id = p.id;
-    im.loading = i ? 'lazy' : 'eager'; im.alt = p.title || `${p.date} の写真`;
+    im.loading = i ? 'lazy' : 'eager'; im.alt = p.title || `${p.date} の写真`.trim();
     im.sizes = '(min-width: 1000px) 90vw, 100vw'; im.srcset = `photos/${p.id}-s.jpg ${Math.round(p.w * Math.min(1, 800 / Math.max(p.w, p.h)))}w, photos/${p.id}.jpg ${p.w}w`; im.src = `photos/${p.id}.jpg`;
     if (p.title) c.append(p.title);
-    const t = document.createElement('time'); t.dateTime = p.date; t.textContent = p.date.replaceAll('-', '.'); c.append(t);
+    if (p.date) { const t = document.createElement('time'); t.dateTime = p.date; t.textContent = new Date(p.date + 'T00:00').toLocaleDateString(document.documentElement.lang); c.append(t); }
     f.append(im, c); main.append(f);
   });
   if (!photos.length) main.innerHTML = '<p class="empty">まだありません</p>';

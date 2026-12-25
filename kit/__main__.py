@@ -10,7 +10,7 @@
   python -m kit keep 束 番号… | --all      2 残す番号を決めて、採用の画面に出す
   python -m kit close 束                   見終わった束・使わない下書きを片付ける
   python -m kit serve                      3・4 採用の画面と投稿の画面
-  python -m kit export フォルダ [--tag 編集が要る]   採用した写真の写しを作る（現像ソフト用）
+  python -m kit export フォルダ [--tag edit]   採用した写真の写しを作る（現像ソフト用）
   python -m kit edited 写真の番号 ファイル  加工版を結び付ける（投稿には加工版を使う）
 """
 import argparse
@@ -36,7 +36,7 @@ def main(argv=None):
     p = sub.add_parser("keep"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="*")
     p.add_argument("--all", action="store_true"); p.add_argument("--note", default="")
     p = sub.add_parser("close"); p.add_argument("batch")
-    p = sub.add_parser("export"); p.add_argument("folder", type=Path); p.add_argument("--tag")
+    p = sub.add_parser("export"); p.add_argument("folder", type=Path); p.add_argument("--tag", help="config.toml の [tags] の左側の名前")
     p = sub.add_parser("edited"); p.add_argument("id"); p.add_argument("file", type=Path)
     a = ap.parse_args(argv)
 
@@ -72,6 +72,8 @@ def main(argv=None):
     elif a.cmd == "close":
         pick.close(con, a.batch)
     elif a.cmd == "export":
+        if a.tag and a.tag not in cfg["tags"]:
+            ap.error(f"タグは {', '.join(cfg['tags'])} のどれかです")
         for r in con.execute("select id, tags from state where stage='picked' order by at").fetchall():
             if not a.tag or a.tag in json.loads(r["tags"]):
                 print(r["id"], *sum(export.copy_group(db.photo(con, r["id"])["files"], a.folder), []))

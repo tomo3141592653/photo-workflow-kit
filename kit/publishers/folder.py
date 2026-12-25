@@ -32,7 +32,7 @@ def publish(cfg, photo, make):
     data = _read(d)
     data["title"] = cfg["publish"]["site_title"]
     # 公開するのは題と撮影日まで。元のファイルの場所や撮影時刻は書かない
-    item = {"id": photo["id"], "title": photo["title"], "date": (photo["taken"] or "")[:10], "w": w, "h": h}
+    item = {"id": photo["id"], "title": photo["title"], "date": (photo["taken"] or "")[:10] if cfg["publish"]["show_date"] else "", "w": w, "h": h}
     data["photos"] = [item] + [x for x in data["photos"] if x["id"] != photo["id"]]
     _write(d, data)
     return f"/site/#{photo['id']}", photo["id"]

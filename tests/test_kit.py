@@ -250,11 +250,23 @@ def test_gradient_is_right():
     assert check_grad(lambda w: got["f"](w)[0], lambda w: got["f"](w)[1], x) < 1e-4
 
 
-def test_like_posted_uses_time_for_the_same_scene():
+def test_same_as_uses_time_for_the_same_scene():
     cfg = {"pick": {"same_photo": .96, "same_scene": .9, "same_scene_minutes": 15}}
     X = embed.unit(np.array([[1, 0], [1, .4], [1, .4], [1, .1]], np.float32))
     rows = [{"taken": t} for t in ("2020-01-01 10:00:00", "2020-01-01 10:05:00", "2021-01-01 10:00:00", "")]
-    assert [pick.like_posted(cfg, X, rows, i, np.array([0])) for i in (1, 2, 3)] == [True, False, True]
+    assert [pick.same_as(cfg, X, rows, i, np.array([0])) for i in (1, 2, 3)] == [True, False, True]
+
+
+def test_one_shoot_and_one_subject_still_give_candidates():
+    """1日に撮った、互いによく似た別の写真（鳥だけを撮る人など）"""
+    rng = np.random.default_rng(0)
+    X = embed.unit((rng.normal(0, .35, (400, 60)) + np.eye(60)[0] * 7).astype(np.float32))
+    assert (X[:50] @ X[:50].T).min() > .7
+    rows = [{"taken": f"2020-01-01 {8 + i // 60:02d}:{i % 60:02d}:00"} for i in range(400)]
+    c = {"kinds": 4, "per_kind": 10, "per_day": 1, "same_photo": .99, "same_scene": .7, "same_scene_minutes": 2}
+    assert len(pick._by_kind({"pick": c}, X, rows, np.arange(400))) == 4
+    c["per_day"] = 0
+    assert len(pick._by_kind({"pick": c}, X, rows, np.arange(400))) == 40
 
 
 # ── 採用する ──
@@ -293,7 +305,7 @@ def test_going_back_keeps_tags_and_edited(kit, tmp_path):
     db.set_stage(con, pid, "picked")
     db.set_fields(con, pid, tags=[publish.BLOCK], edited=str(tmp_path / "e.jpg"), title="題")
     db.set_stage(con, pid, None)
-    assert server.photos(con)["photos"] == []
+    assert server.photos(cfg, con)["photos"] == []
     db.set_stage(con, pid, "picked")
     s = db.state(con, pid)
     assert (s["tags"], s["title"], s["edited"]) == ([publish.BLOCK], "題", str(tmp_path / "e.jpg"))
@@ -334,7 +346,7 @@ def test_post_and_unpost(kit):
         publish.post(cfg, con, pid)
     db.set_stage(con, pid, "picked")
     db.set_fields(con, pid, title="朝", tags=[publish.BLOCK])
-    with pytest.raises(ValueError, match=publish.BLOCK):
+    with pytest.raises(ValueError, match="許可待ち"):
         publish.post(cfg, con, pid)
     db.set_fields(con, pid, tags=[])
     publish.post(cfg, con, pid)
@@ -375,6 +387,28 @@ def test_edited_version_is_posted(kit, tmp_path):
     publish.post(cfg, con, pid)
     r, _, b = Image.open(cfg["site_dir"] / "photos" / f"{pid}.jpg").getpixel((5, 5))
     assert b > 200 > r
+
+
+def test_scan_date_is_not_the_shooting_date(tmp_path):
+    ex = Image.Exif()
+    ex[0x0132] = "2024:01:01 00:00:00"
+    Image.new("RGB", (30, 20)).save(tmp_path / "scan.jpg", exif=ex)
+    assert images.info(tmp_path / "scan.jpg")[0] == ""
+
+
+def test_renaming_a_tag_keeps_the_block(kit, tmp_path):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+    db.set_stage(con, pid, "picked")
+    server.act(cfg, con, "/api/tags", {"id": pid, "tag": "hold", "on": True})
+    cfg["tags"] = {"hold": "Ask first", "client": "For client"}
+    server.act(cfg, con, "/api/tags", {"id": pid, "tag": "client", "on": True})
+    with pytest.raises(ValueError, match="Ask first"):
+        publish.post(cfg, con, pid)
+    (tmp_path / "t.toml").write_text("[tags]\nx = 'y'\n")
+    with pytest.raises(SystemExit, match="hold"):
+        config.load(tmp_path / "t.toml")
 
 
 def test_rotated_photo_is_upright(tmp_path):
@@ -418,9 +452,9 @@ def test_api(web):
     assert call("/site/")[0] == call("/site")[0] == 200
     # 古い画面から別のタグを付けても、付いているタグは消えない
     assert call("/api/unpost", {"id": pid}, **ok)[0] == 200
-    for t in ("許可待ち", "プリント候補"):
+    for t in ("hold", "print"):
         r = call("/api/tags", {"id": pid, "tag": t, "on": True}, **ok)
-    assert json.loads(r[1])["tags"] == ["許可待ち", "プリント候補"]
+    assert json.loads(r[1])["tags"] == ["hold", "print"]
     assert call("/api/post", {"id": pid}, **ok)[0] == 400
 
 
