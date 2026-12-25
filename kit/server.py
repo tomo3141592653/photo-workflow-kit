@@ -1,7 +1,6 @@
 """3 採用の画面と投稿の画面を出すサーバー（標準ライブラリだけ）。1人で使う前提で、ログインは無い"""
 import hashlib
 import json
-import mimetypes
 import os
 import re
 import sqlite3
@@ -14,6 +13,10 @@ from . import db, images, pick, publish
 from .config import ROOT
 
 TAGS = ["編集が要る", publish.BLOCK, "プリント候補"]
+# OS の設定に任せると、Windows で .js が文字として送られて動かないことがある
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".json": "application/json; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+        ".svg": "image/svg+xml"}
 ID = re.compile(r"[0-9a-f]{16}")
 _write = threading.Lock()   # 書き込みは1つずつ（二重に押されても二重に投稿しない）
 
@@ -44,7 +47,7 @@ def photos(con):
             if i not in seen:
                 seen.add(i)
                 out += con.execute(q, [b["name"], i]).fetchall()
-    for r in con.execute("select id from state order by at desc").fetchall():
+    for r in con.execute("select id from state where stage is not null order by at desc").fetchall():
         if r["id"] not in seen:
             out += con.execute(q, ["", r["id"]]).fetchall()
     return {"batches": batches, "photos": _items(out), "tags": TAGS, "block": publish.BLOCK}
@@ -63,7 +66,14 @@ def act(cfg, con, path, b):
             raise ValueError("投稿と取り下げは投稿の画面でします")
         db.set_stage(con, pid, b.get("to"))
     elif path == "/api/tags":
-        db.set_fields(con, pid, tags=[t for t in TAGS if t in (b.get("tags") or [])])
+        # 一覧を丸ごと受け取ると、開いたままの古い画面が、ほかで付けたタグを消してしまう
+        t, s = b.get("tag"), db.state(con, pid)
+        if t not in TAGS:
+            raise ValueError(f"タグは {', '.join(TAGS)} のどれかです")
+        tags = {*(s["tags"] if s else []), t} if b.get("on") else {*(s["tags"] if s else [])} - {t}
+        tags = [x for x in TAGS if x in tags]
+        db.set_fields(con, pid, tags=tags)
+        return {"tags": tags}
     elif path == "/api/title":
         db.set_fields(con, pid, title=str(b.get("title", "")).strip()[:200])
     elif path == "/api/post":
@@ -102,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         p = (base / rel).resolve()
         if not p.is_relative_to(base.resolve()) or not p.is_file():
             return self._send(404, {"error": "ありません"})
-        self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream", "no-cache")
+        self._send(200, p.read_bytes(), MIME.get(p.suffix.lower(), "application/octet-stream"), "no-cache")
 
     def _run(self, fn):
         if not self._host_ok():
@@ -143,7 +153,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 p = images.preview(self.cfg, m[1], src, int(m[2]))
             return self._send(200, p.read_bytes(), "image/jpeg", "private, max-age=86400")
-        if path == "/site" or path.startswith("/site/"):
+        if path == "/site":
+            self.send_response(301)
+            self.send_header("Location", "/site/")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        if path.startswith("/site/"):
             return self._file(self.cfg["site_dir"], path[6:] or "index.html")
         self._file(ROOT / "web", {"/": "index.html", "/post": "post.html"}.get(path, path.lstrip("/")))
 

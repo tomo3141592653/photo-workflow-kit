@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 PICTURE = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".heic", ".heif"}
 RAW = {".arw", ".nef", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2"}
@@ -31,7 +31,15 @@ def load(path):
         with rawpy.imread(str(path)) as r:
             return Image.fromarray(r.postprocess(use_camera_wb=True))
     with Image.open(path) as im:
-        return ImageOps.exif_transpose(im).convert("RGB")
+        icc = im.info.get("icc_profile")
+        im = ImageOps.exif_transpose(im)
+        if icc:   # Display P3 や Adobe RGB のまま設定だけ落とすと、色がくすむ
+            try:
+                return ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile("sRGB"),
+                                                 outputMode="RGB")
+            except (ImageCms.PyCMSError, OSError) as e:
+                print(f"色の設定を読めないので、そのまま使います: {path}（{e}）")
+        return im.convert("RGB")
 
 
 def _clean(s):
@@ -43,7 +51,10 @@ def info(path):
     """(撮影日時 か 空, 幅, 高さ)"""
     path = Path(path)
     if path.suffix.lower() in RAW:
-        return raw_info([path]).get(str(path), ("", 0, 0))
+        if rawpy is None:
+            return "", 0, 0
+        with rawpy.imread(str(path)) as r:   # ExifTool が無いとき。大きさだけは分かる
+            return "", r.sizes.width, r.sizes.height
     with Image.open(path) as im:
         ex = im.getexif()
         taken = _clean(ex.get_ifd(0x8769).get(0x9003) or ex.get(0x0132))
@@ -52,16 +63,16 @@ def info(path):
 
 
 def raw_info(paths):
-    """RAW の撮影日時は exiftool で読む。無ければ空（同じ名前の JPG との突き合わせが甘くなる）"""
+    """RAW の撮影日時と大きさを ExifTool で読む。無ければ空"""
     if not paths or not shutil.which("exiftool"):
         return {}
     out = {}
-    for i in range(0, len(paths), 200):
-        r = subprocess.run(["exiftool", "-j", "-n", "-fast2", "-charset", "filename=utf8", "-DateTimeOriginal", "-ImageSize",
-                            "--", *map(str, paths[i:i + 200])], capture_output=True, text=True, timeout=600)
-        for x in json.loads(r.stdout or "[]"):
-            wh = str(x.get("ImageSize") or "0 0").replace("x", " ").split()
-            out[str(Path(x["SourceFile"]))] = (_clean(x.get("DateTimeOriginal")), int(float(wh[0])), int(float(wh[1])))
+    # ファイル名は標準入力で渡す（数が多いと、Windows では命令の長さの上限を超える）
+    r = subprocess.run(["exiftool", "-j", "-n", "-fast2", "-charset", "filename=utf8", "-DateTimeOriginal", "-ImageSize", "-@", "-"],
+                       input="\n".join(map(str, paths)), capture_output=True, encoding="utf-8", timeout=600)
+    for x in json.loads(r.stdout or "[]"):
+        wh = str(x.get("ImageSize") or "0 0").replace("x", " ").split()
+        out[str(Path(x["SourceFile"]))] = (_clean(x.get("DateTimeOriginal")), int(float(wh[0])), int(float(wh[1])))
     return out
 
 

@@ -9,10 +9,15 @@ ROOT = Path(__file__).resolve().parent.parent
 def load(path=None):
     with open(ROOT / "config.example.toml", "rb") as f:
         c = tomllib.load(f)
-    path = Path(path or os.environ.get("KIT_CONFIG") or ROOT / "config.toml").expanduser().resolve()
+    given = path or os.environ.get("KIT_CONFIG")
+    path = Path(given or ROOT / "config.toml").expanduser().resolve()
     if path.exists():
         with open(path, "rb") as f:
-            for k, v in tomllib.load(f).items():
+            mine = tomllib.load(f)
+            for k, v in mine.items():
+                if k == mine.get("publisher") and isinstance(v, dict):
+                    c[k] = v   # 投稿先の部品の設定
+                    continue
                 if k not in c:
                     raise SystemExit(f"{path}: 知らない項目です: {k}")
                 if isinstance(v, dict):
@@ -21,7 +26,7 @@ def load(path=None):
                     c[k] |= v
                 else:
                     c[k] = v
-    elif os.environ.get("KIT_CONFIG"):
+    elif given:
         raise SystemExit(f"設定がありません: {path}")
     base = path.parent
     c["data_dir"] = (base / Path(c["data_dir"]).expanduser()).resolve()

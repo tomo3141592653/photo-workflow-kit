@@ -54,6 +54,7 @@
 3. [docs/3-choose.md](docs/3-choose.md) 採用の画面、段とタグ
 4. [docs/4-post.md](docs/4-post.md) 投稿先の部品、投稿の前の見比べ
 5. [docs/5-site.md](docs/5-site.md) 見せるページ
+6. [docs/6-more.md](docs/6-more.md) 星の読み取り、顔、加工など、コードの無いもの
 
 ## 6. コードの地図
 

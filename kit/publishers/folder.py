@@ -35,10 +35,10 @@ def publish(cfg, photo, make):
     item = {"id": photo["id"], "title": photo["title"], "date": (photo["taken"] or "")[:10], "w": w, "h": h}
     data["photos"] = [item] + [x for x in data["photos"] if x["id"] != photo["id"]]
     _write(d, data)
-    return f"/site/#{photo['id']}"
+    return f"/site/#{photo['id']}", photo["id"]
 
 
-def unpublish(cfg, pid):
+def unpublish(cfg, pid, remote):
     d = cfg["site_dir"]
     data = _read(d)
     data["photos"] = [x for x in data["photos"] if x["id"] != pid]

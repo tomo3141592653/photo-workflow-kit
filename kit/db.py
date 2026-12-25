@@ -12,10 +12,12 @@ create table if not exists photos(
   id text primary key, path text not null, files text not null, taken text, w int, h int, alive int not null default 1);
 create index if not exists photos_taken on photos(taken);
 create table if not exists seen_files(path text primary key, size int, mtime real, id text, taken text, w int, h int);
+-- 写真のファイル（中身の番号）→ 写真の番号。ファイルが書き換わっても、写真の番号は変えない
+create table if not exists aliases(file text primary key, photo text not null);
 create table if not exists vecs(id text not null, model text not null, v blob not null, primary key(id, model));
 create table if not exists state(
-  id text primary key, stage text not null, at real not null, tags text not null default '[]',
-  title text not null default '', edited text, url text);
+  id text primary key, stage text, at real not null, tags text not null default '[]',
+  title text not null default '', edited text, url text, remote text);
 create table if not exists batches(
   name text primary key, created real not null, entry text not null, note text not null default '',
   open int not null default 0, items text not null);
@@ -43,22 +45,20 @@ def state(con, pid):
     return dict(r) | {"tags": json.loads(r["tags"])} if r else None
 
 
-def set_stage(con, pid, stage, url=None):
-    """段を変える。stage=None で候補に戻す（題とタグは残らない）"""
+def set_stage(con, pid, stage, url=None, remote=None):
+    """段を変える。stage=None で候補に戻す。タグ・題・加工版は、どの段へ移しても残る（「許可待ち」が黙って外れないように）"""
     photo(con, pid)
-    if stage is None:
-        con.execute("delete from state where id=?", [pid])
-    elif stage not in STAGES:
+    if stage is not None and stage not in STAGES:
         raise ValueError(f"段は {', '.join(STAGES)} のどれかです")
-    else:
-        con.execute("""insert into state(id, stage, at, url) values(?,?,?,?)
-            on conflict(id) do update set stage=excluded.stage, at=excluded.at, url=excluded.url""", [pid, stage, time.time(), url])
+    con.execute("""insert into state(id, stage, at, url, remote) values(?,?,?,?,?) on conflict(id) do update set
+        stage=excluded.stage, at=excluded.at, url=excluded.url, remote=excluded.remote""", [pid, stage, time.time(), url, remote])
     con.commit()
 
 
 def set_fields(con, pid, **kw):
     """tags・title・edited を書き替える（段に入っている写真だけ）"""
-    if not state(con, pid):
+    s = state(con, pid)
+    if not s or not s["stage"]:
         raise ValueError("先に採用してください")
     for k, v in kw.items():
         if k not in ("tags", "title", "edited"):

@@ -40,8 +40,9 @@ def build(cfg, con, log=print, batch=32):
     model = cfg["embedder"]
     if model not in ("simple", "clip"):
         raise SystemExit(f"embedder は simple か clip です: {model}")
-    todo = con.execute("""select id, path from photos where alive=1 and max(w, h) >= ?
-        and id not in (select id from vecs where model=?)""", [cfg["pick"]["min_long_side"], model]).fetchall()
+    # 採用・投稿済みの写真は、小さくても付ける（投稿の前の見比べに要る）
+    todo = con.execute("""select id, path from photos where alive=1
+        and (max(w, h) >= ? or id in (select id from state where stage is not null)) and id not in (select id from vecs where model=?)""", [cfg["pick"]["min_long_side"], model]).fetchall()
     run = _simple if model == "simple" or not todo else _clip()
     failed = 0
     for i in range(0, len(todo), batch):
@@ -62,8 +63,8 @@ def build(cfg, con, log=print, batch=32):
 
 
 def table(cfg, con):
-    """(写真の行の一覧, ベクトルの表)"""
-    rows = con.execute("""select p.id, p.path, p.taken, p.w, p.h, v.v from photos p join vecs v on v.id=p.id and v.model=?
-        where p.alive=1 order by p.id""", [cfg["embedder"]]).fetchall()
+    """(写真の行の一覧, ベクトルの表)。段に入っている写真は、元のファイルが無くなっていても入れる"""
+    rows = con.execute("""select p.id, p.path, p.taken, p.w, p.h, p.alive, v.v from photos p join vecs v on v.id=p.id and v.model=?
+        where p.alive=1 or p.id in (select id from state where stage is not null) order by p.id""", [cfg["embedder"]]).fetchall()
     X = np.array([np.frombuffer(r["v"], np.float16) for r in rows], np.float32)
     return rows, unit(X) if len(rows) else X

@@ -32,6 +32,8 @@ http://127.0.0.1:8765/ を開きます。
 | 4 投稿する | 前に出した写真と見比べて、投稿先へ送る | `web/post.html` `kit/publishers/` | [docs/4-post.md](docs/4-post.md) |
 | 5 サイトに載せる | 投稿した写真を見せるページ | `site-template/` | [docs/5-site.md](docs/5-site.md) |
 
+お気に入りの星の読み取り、顔での仕分け、加工などは、コードを付けずに [docs/6-more.md](docs/6-more.md) に作り方を書きました。
+
 全部を使う必要はありません。Lightroom で整理が済んでいるなら 2 から、投稿先がインスタグラムだけなら 5 は要りません。
 
 ## もとになった仕組み

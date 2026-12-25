@@ -7,7 +7,7 @@ from datetime import date
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
 from kit import config, db, demo, embed, export, images, index, pick, publish, server
 
@@ -75,16 +75,84 @@ def f(path, pid, taken):
 
 
 def test_raw_and_jpg_are_one_photo_only_with_the_same_time():
-    same = index._group([f("/p/A.JPG", "j", "2011"), f("/p/A.ARW", "r", "2011")])
+    same, _ = index._group([f("/p/A.JPG", "j", "2011"), f("/p/A.ARW", "r", "2011")])
     assert [(x[0], json.loads(x[2])) for x in same] == [("j", ["/p/A.JPG", "/p/A.ARW"])]
-    other = index._group([f("/p/A.JPG", "j", "2011"), f("/p/A.ARW", "r", "2016")])
+    other, _ = index._group([f("/p/A.JPG", "j", "2011"), f("/p/A.ARW", "r", "2016")])
     assert sorted(x[0] for x in other) == ["j", "r"]
+
+
+def test_number_survives_added_jpg_and_split():
+    raw = f("/p/A.ARW", "r", "2011")
+    (one,), alias = index._group([raw])
+    (both,), alias = index._group([raw, f("/p/A.JPG", "j", "2011")], alias)
+    assert one[0] == both[0] == "r" and both[1] == "/p/A.JPG"
+    # 別の写真だと分かって分かれても、番号は重ならない。もう一度見ても同じ番号
+    files = [raw, f("/p/A.JPG", "j", "2020")]
+    split, alias = index._group(files, alias)
+    assert len({x[0] for x in split}) == 2
+    assert {x[:2] for x in index._group(files, alias)[0]} == {x[:2] for x in split}
+
+
+def test_copies_are_one_photo_and_not_exported_together():
+    out, _ = index._group([f("/p/IMG.jpg", "j", ""), f("/q/trip.jpg", "j", "")])
+    assert [json.loads(x[2]) for x in out] == [["/p/IMG.jpg"]]
+
+
+def test_metadata_edit_keeps_the_record(kit):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+    db.set_stage(con, pid, "posted")
+    with Image.open(d / "a.jpg") as im:
+        ex = im.getexif()
+        ex[0x010E] = "caption"
+        im.save(d / "a.jpg", exif=ex)
+    assert build(cfg, con) == [pid]
+    shot(d / "a.jpg", taken="2024:01:01 00:00:00", color=(1, 2, 3))   # 同じ名前の、別の写真
+    assert build(cfg, con) != [pid]
+
+
+def test_scans_with_white_borders_are_different(tmp_path):
+    for n, c in (("a.tif", 0), ("b.tif", 90)):
+        im = Image.new("RGB", (900, 900), "white")
+        im.paste((c, c, c), (400, 440, 500, 445))
+        im.save(tmp_path / n)
+    a, b = tmp_path / "a.tif", tmp_path / "b.tif"
+    assert a.stat().st_size == b.stat().st_size
+    assert index.file_id(a, a.stat().st_size) != index.file_id(b, b.stat().st_size)
+
+
+def test_skips_libraries_own_output_and_broken_links(kit):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    shot(d / "Photos Library.photoslibrary" / "x.jpg", color=(1, 1, 1))
+    cfg["site_dir"] = d / "site"
+    shot(d / "site" / "y.jpg", color=(2, 2, 2))
+    (d / "gone.jpg").symlink_to(d / "nowhere.jpg")
+    log = []
+    assert index.scan(cfg, con, log=log.append) == 1
+    assert any("gone.jpg" in x for x in log)
+
+
+def test_big_drop_stops(kit, pictures):
+    cfg, con, d = kit
+    shutil.copytree(pictures, d, dirs_exist_ok=True)
+    index.scan(cfg, con, log=lambda *_: None)
+    for p in sorted(d.iterdir())[:80]:
+        p.unlink()
+    with pytest.raises(SystemExit, match="減って"):
+        index.scan(cfg, con)
+    assert index.scan(cfg, con, log=lambda *_: None, fewer=True) == 10
 
 
 def test_unknown_config_key_stops(tmp_path):
     (tmp_path / "c.toml").write_text("photo_dir = 'x'\n")
     with pytest.raises(SystemExit, match="photo_dir"):
         config.load(tmp_path / "c.toml")
+    with pytest.raises(SystemExit):
+        config.load(tmp_path / "typo.toml")
+    (tmp_path / "s.toml").write_text("publisher = 's3'\n[s3]\nbucket = 'x'\n")
+    assert config.load(tmp_path / "s.toml")["s3"] == {"bucket": "x"}
 
 
 # ── 選ぶ ──
@@ -154,7 +222,61 @@ def test_export_numbers_the_whole_group(tmp_path):
     assert (out / "a.arw").read_bytes() == b"xxx"
 
 
+def test_export_never_overwrites(tmp_path):
+    src, out = tmp_path / "src", tmp_path / "out"
+    src.mkdir(), out.mkdir()
+    (src / "A.JPG").write_bytes(b"jpg"), (src / "B.JPG").write_bytes(b"jpg2")
+    (out / "B.JPG").write_bytes(b"MY EDIT")
+    export.copy_group([src / "A.JPG", src / "B.JPG"], out)
+    assert (out / "B.JPG").read_bytes() == b"MY EDIT"
+    # 現像ソフトが写しの隣に .xmp を置いても、写しは増えない。写真の無い .xmp の隣には置かない
+    (src / "C.ARW").write_bytes(b"raw")
+    export.copy_group([src / "C.ARW"], out)
+    (out / "C.xmp").write_bytes(b"x")
+    assert export.copy_group([src / "C.ARW"], out) == ([], ["C.ARW"])
+    (out / "C.ARW").unlink()
+    assert export.copy_group([src / "C.ARW"], out) == (["C-2.ARW"], [])
+
+
+def test_going_back_keeps_tags_and_edited(kit, tmp_path):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+    db.set_stage(con, pid, "picked")
+    db.set_fields(con, pid, tags=[publish.BLOCK], edited=str(tmp_path / "e.jpg"), title="題")
+    db.set_stage(con, pid, None)
+    assert server.photos(con)["photos"] == []
+    db.set_stage(con, pid, "picked")
+    s = db.state(con, pid)
+    assert (s["tags"], s["title"], s["edited"]) == ([publish.BLOCK], "題", str(tmp_path / "e.jpg"))
+
+
 # ── 投稿する ──
+
+def test_posted_photo_is_compared_even_if_small_or_gone(kit):
+    cfg, con, d = kit
+    cfg["pick"]["min_long_side"] = 250
+    shot(d / "old.jpg", size=(120, 80))
+    shot(d / "new.jpg", size=(300, 200))
+    index.scan(cfg, con, log=lambda *_: None)
+    ids = {r["path"].rsplit("/", 1)[-1]: r["id"] for r in con.execute("select id, path from photos")}
+    db.set_stage(con, ids["old.jpg"], "posted")
+    embed.build(cfg, con, log=lambda *_: None)
+    (d / "old.jpg").unlink()
+    index.scan(cfg, con, log=lambda *_: None)
+    assert [i for i, _ in pick.nearest(cfg, con, ids["new.jpg"])] == [ids["old.jpg"]]
+
+
+def test_colors_are_converted(tmp_path):
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    # 赤と緑の原色の札を入れ替えた色の設定。変換していれば、緑が赤になる
+    swapped = srgb.replace(b"rXYZ", b"tmp_", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"tmp_", b"gXYZ", 1)
+    got = []
+    for n, icc in (("a.jpg", srgb), ("b.jpg", swapped)):
+        Image.new("RGB", (8, 8), (90, 160, 90)).save(tmp_path / n, icc_profile=icc, quality=98)
+        got.append(images.load(tmp_path / n).getpixel((4, 4)))
+    assert got[0] == pytest.approx((90, 160, 90), abs=4) and got[1] == pytest.approx((160, 90, 90), abs=4)
+
 
 def test_post_and_unpost(kit):
     cfg, con, d = kit
@@ -245,7 +367,13 @@ def test_api(web):
     assert json.loads(call("/api/photos")[1])["photos"][0]["stage"] == "picked"
     assert call(f"/img/{pid}/480")[1][:2] == b"\xff\xd8"
     assert call("/api/post", {"id": pid}, **ok)[0] == 200
-    assert call("/site/")[0] == 200
+    assert call("/site/")[0] == call("/site")[0] == 200
+    # 古い画面から別のタグを付けても、付いているタグは消えない
+    assert call("/api/unpost", {"id": pid}, **ok)[0] == 200
+    for t in ("許可待ち", "プリント候補"):
+        r = call("/api/tags", {"id": pid, "tag": t, "on": True}, **ok)
+    assert json.loads(r[1])["tags"] == ["許可待ち", "プリント候補"]
+    assert call("/api/post", {"id": pid}, **ok)[0] == 400
 
 
 def test_other_sites_and_paths_are_refused(web):

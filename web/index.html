@@ -133,15 +133,11 @@ function controls(p) {
 async function move(p, to, undo) {
   if (busy) return;
   busy = true;
-  const was = { stage: p.stage, tags: p.tags, title: p.title };
+  const was = p.stage;
   try { await api('/api/stage', { id: p.id, to }); } catch (e) { busy = false; return toast(`変えられませんでした：${e.message}`); }
-  p.stage = to; if (!to) p.tags = [];
-  if (undo) {   // 取り消しでは、段と一緒に消えたタグと題も戻す
-    if (undo.tags.length) { await api('/api/tags', { id: p.id, tags: undo.tags }); p.tags = undo.tags; }
-    if (undo.title) await api('/api/title', { id: p.id, title: undo.title });
-  }
+  p.stage = to;
   const i = at; paint();
-  if (!undo) toast(to ? `${LABEL[to]}にしました` : '候補に戻しました', '元に戻す', () => move(p, was.stage, was));
+  if (!undo) toast(to ? `${LABEL[to]}にしました` : '候補に戻しました', '元に戻す', () => move(p, was, true));
   if (dlg.open) {
     if (!undo && !tab && MARK[to]) { $('#frame div').append(mark(to, true)); controls(p); await new Promise(r => setTimeout(r, 380)); }
     // 束を見ているときは次の写真へ。段を見ているときは、その写真が一覧から抜ける
@@ -151,8 +147,7 @@ async function move(p, to, undo) {
   busy = false;
 }
 async function tag(p, t) {
-  const tags = p.tags.includes(t) ? p.tags.filter(x => x !== t) : [...p.tags, t];
-  try { await api('/api/tags', { id: p.id, tags }); p.tags = tags; paint(); controls(p); at = Math.max(0, list.indexOf(p)); }
+  try { p.tags = (await api('/api/tags', { id: p.id, tag: t, on: !p.tags.includes(t) })).tags; paint(); controls(p); at = Math.max(0, list.indexOf(p)); }
   catch (e) { toast(`タグを保存できませんでした：${e.message}`); }
 }
 const step = d => { if (!busy && list[at + d]) { at += d; show(); } };

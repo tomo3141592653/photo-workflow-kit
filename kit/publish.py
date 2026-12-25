@@ -9,7 +9,7 @@ BLOCK = "許可待ち"   # このタグが付いている写真は投稿しな�
 
 def backend(cfg):
     name = cfg["publisher"]
-    if not re.fullmatch(r"[a-z_]+", name):
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise SystemExit(f"publisher の名前が変です: {name}")
     return importlib.import_module(f"kit.publishers.{name}")
 
@@ -23,8 +23,8 @@ def post(cfg, con, pid):
     im = images.load(s["edited"] or p["path"])
     # 投稿先へ渡すのは画素だけの JPEG。位置情報や機材の番号は入らない
     make = lambda long_side: images.jpeg(im, long_side, cfg["publish"]["quality"])
-    url = backend(cfg).publish(cfg, {"id": pid, "title": s["title"], "taken": p["taken"]}, make)
-    db.set_stage(con, pid, "posted", url)   # 投稿できたときだけ段を移す
+    url, remote = backend(cfg).publish(cfg, {"id": pid, "title": s["title"], "taken": p["taken"]}, make)
+    db.set_stage(con, pid, "posted", url, remote)   # 投稿できたときだけ段を移す
     return url
 
 
@@ -32,5 +32,5 @@ def unpost(cfg, con, pid):
     s = db.state(con, pid)
     if not s or s["stage"] != "posted":
         raise ValueError("投稿済みの写真ではありません")
-    backend(cfg).unpublish(cfg, pid)
+    backend(cfg).unpublish(cfg, pid, s["remote"])
     db.set_stage(con, pid, "picked")

@@ -68,14 +68,14 @@ def make(cfg, con, entry=None, today=None, log=print):
     if not rows:
         raise SystemExit("特徴の付いた写真がありません。先に scan と embed を動かしてください")
     row_of = {r["id"]: i for i, r in enumerate(rows)}
-    st = {r["id"]: r["stage"] for r in con.execute("select id, stage from state")}
+    st = {r["id"]: r["stage"] for r in con.execute("select id, stage from state where stage is not null")}
     at = lambda *stages: np.array([row_of[i] for i, s in st.items() if s in stages and i in row_of], int)
     done, bad = at("picked", "posted"), at("skipped")
     limit = time.time() - c["pass_days"] * 86400
     out = set(st) | {r["id"] for r in con.execute("select id from passed where at > ?", [limit])}
     for b in con.execute("select items from batches"):   # まだ見せている束・下書きの写真も外す
         out |= {x["id"] for x in json.loads(b["items"])}
-    ok = np.array([i for i, r in enumerate(rows) if r["id"] not in out and max(r["w"], r["h"]) >= c["min_long_side"]], int)
+    ok = np.array([i for i, r in enumerate(rows) if r["alive"] and r["id"] not in out and max(r["w"], r["h"]) >= c["min_long_side"]], int)
     log(f"台帳 {len(rows)} 枚 → まだ見せていない写真 {len(ok)} 枚")
     score = taste(X, done, bad, rng)
     if score is None:
@@ -196,7 +196,7 @@ def keep(con, name, numbers=None, note=""):
 def close(con, name):
     """見終わった束を画面から外す。採用も見送りもしなかった写真は、しばらくして候補に戻る"""
     b = batch(con, name)
-    done = {r["id"] for r in con.execute("select id from state")}
+    done = {r["id"] for r in con.execute("select id from state where stage is not null")}
     con.executemany("insert or replace into passed values(?,?)",
                     [(x["id"], time.time()) for x in b["items"] if x["id"] not in done])
     con.execute("delete from batches where name=?", [name])
