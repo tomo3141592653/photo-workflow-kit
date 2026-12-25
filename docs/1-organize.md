@@ -49,7 +49,7 @@ uv run python -m kit embed    # 特徴を付ける
 
 - 置き場は `config.toml` の `photo_dirs`。`config.example.toml` を写して作ります
 - 台帳は `data/kit.sqlite`。`photos` が写真、`state` が採用・投稿済み・見送り
-- HEIC は `uv sync --extra heic`、RAW だけの写真は `uv sync --extra raw` を入れると読めます
+- HEIC は `uv sync --extra heic`、RAW だけの写真は `uv sync --extra raw` を入れると読めます。**両方要るなら `uv sync --extra heic --extra raw` のように1つの命令に全部書きます。** 別々に打つと、前に入れた部品が外れます
 - RAW の撮影日時を読むには [ExifTool](https://exiftool.org/) が要ります。無いときは、同じフォルダの同じ名前の JPG と RAW を1枚とみなします。RAW だけの写真は、ExifTool か `--extra raw` のどちらかが無いと候補に出ません
 
 ### すでに公開した写真を入れる
@@ -61,6 +61,25 @@ uv run python -m kit scan
 uv run python -m kit posted ~/Pictures/published
 uv run python -m kit embed
 ```
+
+公開した写しに撮影日時が無いとき（ブログや SNS から落とした写真など）は、続けて元の写真を探します。小さい写しのままでは、好みを同じ日の写真の中で学べないからです。
+
+```bash
+uv run python -m kit match ~/Pictures/published                    # 写しと元を左右に並べた画像ができる
+uv run python -m kit match ~/Pictures/published --yes --skip 3 8   # 違っていた番号を除いて、元を投稿済みにする
+```
+
+特徴の近い8枚に絞り、縦横比と、縮めた画素の差で決めます。切り抜いた写真や、色を大きく直した写真は見つかりません。
+
+### 気に入っている写真を入れる
+
+```bash
+uv run python -m kit stars
+```
+
+digiKam・darktable・Lightroom などが写真の隣に置く `.xmp` の星を読みます。`min_rating` 以上の写真を、好みを学ぶときの良い例に足します。まだ公開していないので、候補からは外しません。星を付け直したら、もう一度動かします。
+
+写真のファイルの中や、目録にだけ星がある場合は、写真の番号を集めて `kit/stars.py` の `save` に渡します。
 
 ### 別の道具の目録から台帳を作る
 

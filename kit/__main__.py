@@ -3,6 +3,8 @@
   python -m kit demo                       見本の絵で試す（demo/ に作る）
   python -m kit scan                       1 写真の置き場を見て台帳を作る
   python -m kit posted フォルダ            1 この道具を使う前に公開した写真を、投稿済みとして入れる（scan のあと）
+  python -m kit match フォルダ [--yes]     1 公開した写しに撮影日時が無いとき、元の写真を探して投稿済みにする（embed のあと）
+  python -m kit stars                      1 写真の隣の .xmp に付いた星を読む
   python -m kit embed                      1 特徴を付ける
   python -m kit learn                      2 好みのモデルを学ばせる（出した写真がたまってから）
   python -m kit pick [--entry 名前]        2 束の下書きと、番号付きの一覧の画像を作る
@@ -18,7 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, db, embed, export, index, learn, pick
+from . import config, db, embed, export, index, learn, match, pick, stars
 
 
 def main(argv=None):
@@ -27,10 +29,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m kit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="命令")
-    for name in ("demo", "embed", "learn", "serve"):
+    for name in ("demo", "embed", "learn", "serve", "stars"):
         sub.add_parser(name)
     p = sub.add_parser("scan"); p.add_argument("--fewer", action="store_true", help="写真が大きく減っていても続ける")
     p = sub.add_parser("posted"); p.add_argument("folder", type=Path)
+    p = sub.add_parser("match"); p.add_argument("folder", type=Path); p.add_argument("--yes", action="store_true")
+    p.add_argument("--skip", type=int, nargs="*", default=[], help="違う写真だった番号")
     p = sub.add_parser("pick"); p.add_argument("--entry", choices=pick.ENTRIES)
     p = sub.add_parser("look"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="+")
     p = sub.add_parser("keep"); p.add_argument("batch"); p.add_argument("numbers", type=int, nargs="*")
@@ -55,6 +59,18 @@ def main(argv=None):
                     db.set_stage(con, r["id"], "posted")
                     n += 1
         print(f"{n} 枚を投稿済みにしました")
+    elif a.cmd == "stars":
+        stars.read(cfg, con)
+    elif a.cmd == "match":
+        found = match.find(cfg, con, a.folder)
+        print(f"写し {len(found)} 枚のうち、元が見つかったのは {sum(bool(b) for _, b, _ in found)} 枚")
+        for x, b, _ in found:
+            if not b:
+                print(f"元が見つかりません: {x['path']}")
+        if a.yes:
+            match.apply(con, found, a.skip)
+        else:
+            print("左右が同じ写真かを確かめてから、--yes を付けて動かしてください（違う番号は --skip）", *match.pairs(cfg, found), sep="\n")
     elif a.cmd == "embed":
         embed.build(cfg, con)
     elif a.cmd == "learn":

@@ -52,14 +52,14 @@ http://127.0.0.1:8765/ を開きます。
 
 | 段 | すること | 見本 | 考え方 |
 |---|---|---|---|
-| 1 整理する | 写真の台帳を作る。元のファイルは動かさない | `kit/index.py` `kit/embed.py` | [docs/1-organize.md](docs/1-organize.md) |
+| 1 整理する | 写真の台帳を作る。元のファイルは動かさない | `kit/index.py` `kit/embed.py` `kit/match.py` `kit/stars.py` | [docs/1-organize.md](docs/1-organize.md) |
 | 2 選ぶ | プログラムが見られる枚数まで減らし、AI が目で見て残す | `kit/pick.py` | [docs/2-pick.md](docs/2-pick.md) |
 | 2b 好みを学ばせる | 本人が出した写真から、その人専用のモデルを作る | `kit/learn.py` | [docs/2b-learn.md](docs/2b-learn.md) |
 | 3 採用する | 人が画面で見て、採用か見送りを決める | `web/index.html` | [docs/3-choose.md](docs/3-choose.md) |
 | 4 投稿する | 前に出した写真と見比べて、投稿先へ送る | `web/post.html` `kit/publishers/` | [docs/4-post.md](docs/4-post.md) |
 | 5 サイトに載せる | 投稿した写真を見せるページ | `site-template/` | [docs/5-site.md](docs/5-site.md) |
 
-お気に入りの星の読み取り、顔での仕分け、加工などは、コードを付けずに [docs/6-more.md](docs/6-more.md) に作り方を書きました。
+クラウドのお気に入りの読み取り、顔での仕分け、加工などは、コードを付けずに [docs/6-more.md](docs/6-more.md) に作り方を書きました。
 
 全部を使う必要はありません。Lightroom で整理が済んでいるなら 2 から、投稿先がインスタグラムだけなら 5 は要りません。
 

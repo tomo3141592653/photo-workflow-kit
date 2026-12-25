@@ -116,6 +116,8 @@ def run(cfg, con, log=print):
     from . import embed
     rows, X = embed.table(cfg, con)
     st = {r["id"]: r["stage"] for r in con.execute("select id, stage from state where stage is not null")}
+    for r in con.execute("select id from liked"):   # 星の写真は、出さなかった写真として扱わない
+        st.setdefault(r["id"], "picked")
     small = cfg["pick"]["min_long_side"]   # 小さい画像や画面の写しを下げるだけで勝てると、評価が甘くなる
     keep = [i for i, r in enumerate(rows) if r["id"] in st or max(r["w"], r["h"]) >= small]
     if not keep:

@@ -17,7 +17,11 @@ create table if not exists aliases(file text primary key, photo text not null);
 create table if not exists vecs(id text not null, model text not null, v blob not null, primary key(id, model));
 create table if not exists state(
   id text primary key, stage text, at real not null, tags text not null default '[]',
-  title text not null default '', edited text, url text, remote text);
+  title text not null default '', edited text);
+-- 投稿先ごとの記録。段が posted なのにここに無い写真は、この道具を使う前に公開したもの
+create table if not exists posts(id text not null, publisher text not null, url text, remote text, at real not null, primary key(id, publisher));
+-- 星など、本人が気に入っている印
+create table if not exists liked(id text primary key);
 create table if not exists batches(
   name text primary key, created real not null, entry text not null, note text not null default '',
   open int not null default 0, items text not null);
@@ -45,13 +49,30 @@ def state(con, pid):
     return dict(r) | {"tags": json.loads(r["tags"])} if r else None
 
 
-def set_stage(con, pid, stage, url=None, remote=None):
+def posts(con, pid):
+    """{投稿先: 記録}"""
+    return {r["publisher"]: dict(r) for r in con.execute("select * from posts where id=?", [pid])}
+
+
+def add_post(con, pid, publisher, url, remote):
+    """1か所でも出したら投稿済み"""
+    con.execute("insert or replace into posts values(?,?,?,?,?)", [pid, publisher, url, remote, time.time()])
+    set_stage(con, pid, "posted")
+
+
+def drop_post(con, pid, publisher):
+    """全部の投稿先から取り下げたら、採用に戻す"""
+    con.execute("delete from posts where id=? and publisher=?", [pid, publisher])
+    set_stage(con, pid, "posted" if posts(con, pid) else "picked")
+
+
+def set_stage(con, pid, stage):
     """段を変える。stage=None で候補に戻す。タグ・題・加工版は、どの段へ移しても残る（「許可待ち」が黙って外れないように）"""
     photo(con, pid)
     if stage is not None and stage not in STAGES:
         raise ValueError(f"段は {', '.join(STAGES)} のどれかです")
-    con.execute("""insert into state(id, stage, at, url, remote) values(?,?,?,?,?) on conflict(id) do update set
-        stage=excluded.stage, at=excluded.at, url=excluded.url, remote=excluded.remote""", [pid, stage, time.time(), url, remote])
+    con.execute("""insert into state(id, stage, at) values(?,?,?) on conflict(id) do update set
+        stage=excluded.stage, at=excluded.at""", [pid, stage, time.time()])
     con.commit()
 
 

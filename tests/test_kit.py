@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageCms
 
-from kit import config, db, demo, embed, export, images, index, learn, pick, publish, server
+from kit import config, db, demo, embed, export, images, index, learn, match, pick, publish, server, stars
 
 
 def shot(path, taken="2020:01:02 03:04:05", color=(200, 30, 30), size=(300, 200), gps=False):
@@ -151,7 +151,7 @@ def test_unknown_config_key_stops(tmp_path):
         config.load(tmp_path / "c.toml")
     with pytest.raises(SystemExit):
         config.load(tmp_path / "typo.toml")
-    (tmp_path / "s.toml").write_text("publisher = 's3'\n[s3]\nbucket = 'x'\n")
+    (tmp_path / "s.toml").write_text("publishers = ['s3']\n[s3]\nbucket = 'x'\n")
     assert config.load(tmp_path / "s.toml")["s3"] == {"bucket": "x"}
 
 
@@ -464,3 +464,155 @@ def test_other_sites_and_paths_are_refused(web):
     assert call("/api/photos", Host="evil.example")[0] == 403
     for p in ("/../config.toml", "/%2e%2e/config.toml", "/site/../config.toml", "/site/%2e%2e/data/kit.sqlite"):
         assert call(p)[0] == 404
+
+
+# ── 別の環境に合わせて作り変えたときに見つかったこと ──
+
+def test_heic_is_never_dropped_silently(kit, monkeypatch):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    (d / "b.heic").write_bytes((d / "a.jpg").read_bytes() + b"x")
+    monkeypatch.setattr(images, "PICTURE", images.PICTURE | {".heic"})
+    monkeypatch.setattr(images, "CLOSED", set())
+    index.scan(cfg, con)
+    n = con.execute("select count(*) from photos where alive=1").fetchone()[0]
+    monkeypatch.setattr(images, "PICTURE", images.PICTURE - {".heic"})   # 部品が外れた
+    monkeypatch.setattr(images, "CLOSED", {".heic"})
+    with pytest.raises(SystemExit, match="extra heic"):
+        index.scan(cfg, con)
+    assert n == con.execute("select count(*) from photos where alive=1").fetchone()[0] == 2
+    con.execute("delete from seen_files")
+    said = []
+    index.scan(cfg, con, log=said.append)
+    assert any("HEIC 1 枚" in x for x in said)
+
+
+def test_heic_and_its_jpg_are_one_photo():
+    out, _ = index._group([f("d/a.heic", "h" * 16, "2020-01-01 00:00:00"), f("d/a.jpg", "j" * 16, "2020-01-01 00:00:00"),
+                           f("d/b.heic", "k" * 16, "2020-01-01 00:00:00"), f("d/b.jpg", "l" * 16, "2021-01-01 00:00:00")])
+    assert sorted(p[1] for p in out) == ["d/a.jpg", "d/b.heic", "d/b.jpg"]
+
+
+def test_year_is_not_always_the_biggest_one(kit, pictures):
+    cfg, con, _ = kit
+    cfg["photo_dirs"], cfg["pick"]["kinds"], cfg["pick"]["per_kind"] = [pictures], 24, 10
+    ids = build(cfg, con)
+    for i in ids[:pick.MIN_POSITIVE]:
+        db.set_stage(con, i, "picked")
+    years = set()
+    for k in range(1, 11):
+        said = []
+        pick.close(con, pick.make(cfg, con, "year", date(2026, 1, k), said.append))
+        con.execute("delete from passed")
+        years |= {x[:4] for x in said if " 年の " in x}
+    assert len(years) > 1
+
+
+def test_two_publishers(kit, monkeypatch):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+
+    class Other:
+        fail, sent = True, []
+
+        def publish(self, cfg, photo, make):
+            if self.fail:
+                raise RuntimeError("つながりません")
+            self.sent.append(photo["id"])
+            return "https://example.com/1", "1"
+
+        def unpublish(self, cfg, pid, remote):
+            assert remote == "1"
+    other, real = Other(), publish.backend
+    monkeypatch.setattr(publish, "backend", lambda n: other if n == "other" else real(n))
+    cfg["publishers"] = ["folder", "other"]
+    db.set_stage(con, pid, "picked")
+    publish.post(cfg, con, pid, "folder")
+    with pytest.raises(RuntimeError):
+        publish.post(cfg, con, pid, "other")
+    assert list(db.posts(con, pid)) == ["folder"] and db.state(con, pid)["stage"] == "posted"
+    other.fail = False
+    publish.post(cfg, con, pid, "other")   # 残りだけをやり直す
+    with pytest.raises(ValueError, match="もう投稿"):
+        publish.post(cfg, con, pid, "other")
+    assert other.sent == [pid]
+    publish.unpost(cfg, con, pid, "folder")
+    assert db.state(con, pid)["stage"] == "posted"
+    publish.unpost(cfg, con, pid, "other")
+    assert db.state(con, pid)["stage"] == "picked"
+    with pytest.raises(ValueError, match="設定に無い"):
+        publish.post(cfg, con, pid, "nowhere")
+
+
+def test_photo_published_before_the_kit_stays_posted(kit):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+    db.set_stage(con, pid, "posted")
+    for act in (publish.post, publish.unpost):
+        with pytest.raises(ValueError):
+            act(cfg, con, pid)
+    assert db.state(con, pid)["stage"] == "posted"
+
+
+@pytest.mark.parametrize("first", ["picked", "skipped"])
+def test_ask_first(kit, first):
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    pid, = build(cfg, con)
+    cfg["publish"]["ask_first"] = True
+    assert server.act(cfg, con, "/api/stage", {"id": pid, "to": first}) == {"tags": ["hold"]}
+    server.act(cfg, con, "/api/stage", {"id": pid, "to": "picked"})
+    with pytest.raises(ValueError, match="許可待ち"):
+        publish.post(cfg, con, pid)
+    server.act(cfg, con, "/api/tags", {"id": pid, "tag": "hold", "on": False})
+    publish.post(cfg, con, pid)
+    publish.unpost(cfg, con, pid)
+    assert db.state(con, pid)["tags"] == ["hold"]
+
+
+def test_match_finds_the_original_of_a_small_copy(kit, pictures):
+    cfg, con, d = kit
+    pub = d / "published"
+    pub.mkdir()
+    src = sorted(p for p in pictures.rglob("*.jpg"))[:30]
+    for n, p in enumerate(src):
+        shutil.copy(p, d / f"{n}.jpg")
+        if n < 6:
+            im = images.load(p)
+            im.thumbnail((160, 160))
+            im.save(pub / f"{n}.jpg", quality=70)   # 撮影日時は消える
+    shot(pub / "other.jpg", taken=None, color=(0, 255, 0), size=(150, 100))
+    build(cfg, con)
+    for r in con.execute("select id, path from photos").fetchall():
+        if "published" in r["path"]:
+            db.set_stage(con, r["id"], "posted")
+    embed.build(cfg, con, log=lambda *_: None)
+    found = match.find(cfg, con, pub)
+    got = {a["path"].rsplit("/", 1)[-1]: b and b["path"].rsplit("/", 1)[-1] for a, b, _ in found}
+    assert got == {f"{n}.jpg": f"{n}.jpg" for n in range(6)} | {"other.jpg": None}
+    assert match.pairs(cfg, found)[0].exists()
+    match.apply(con, found, skip=[0])
+    posted = [r["path"] for r in con.execute("select path from photos where id in (select id from state where stage='posted')")]
+    assert sum("published" not in p for p in posted) == 5 and sum("published" in p for p in posted) == 2
+
+
+def test_stars_teach_but_stay_candidates(kit, pictures):
+    cfg, con, d = kit
+    for n, p in enumerate(sorted(pictures.rglob("*.jpg"))[:60]):
+        shutil.copy(p, d / f"{n}.jpg")
+        form = f'<d xmlns:x="http://ns.adobe.com/xap/1.0/" x:Rating="{5 if n < 25 else 2}"/>'
+        if n == 1:
+            form = '<d xmlns:x="http://ns.adobe.com/xap/1.0/"><x:Rating>4</x:Rating></d>'
+        (d / (f"{n}.xmp" if n % 2 else f"{n}.jpg.xmp")).write_text(form)
+    build(cfg, con)
+    ids = stars.read(cfg, con)
+    assert len(ids) == 25
+    name = pick.make(cfg, con, "novelty", log=lambda *_: None)   # 公開した写真がまだ無くても止まらない
+    assert pick.batch(con, name)["entry"] == "taste"
+    assert ids & {x["id"] for x in pick.batch(con, name)["items"]}
+    (d / "3.xmp").write_text("<broken")
+    with pytest.raises(SystemExit):
+        stars.read(cfg, con)
+    assert con.execute("select count(*) from liked").fetchone()[0] == 25

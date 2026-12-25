@@ -11,11 +11,13 @@ from PIL import Image, ImageCms, ImageOps
 PICTURE = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".heic", ".heif"}
 RAW = {".arw", ".nef", ".cr2", ".cr3", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".nrw", ".3fr", ".iiq"}
 
+CLOSED = set()   # 部品が入っていないので開けない拡張子
 try:
     import pillow_heif
     pillow_heif.register_heif_opener()
 except ImportError:
-    PICTURE -= {".heic", ".heif"}
+    CLOSED = {".heic", ".heif"}
+    PICTURE -= CLOSED
 try:
     import rawpy
 except ImportError:

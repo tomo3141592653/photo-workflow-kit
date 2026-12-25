@@ -5,6 +5,8 @@ import shutil
 
 from ..config import ROOT
 
+LABEL = "サイト"
+
 
 def _read(d):
     p = d / "photos.json"

@@ -28,16 +28,16 @@ def _edited_key(path):
         raise ValueError(f"加工版のファイルがありません: {path}")
 
 
-def _items(rows):
+def _items(rows, posts):
     return [{"id": r["id"], "taken": r["taken"], "name": r["path"].replace("\\", "/").rsplit("/", 1)[-1],
              "w": r["w"], "h": r["h"], "stage": r["stage"], "tags": json.loads(r["tags"] or "[]"), "title": r["title"] or "",
              "v": _edited_key(r["edited"]) if r["edited"] and os.path.exists(r["edited"]) else "",
-             "edited": bool(r["edited"]), "url": r["url"], "batch": r["batch"]} for r in rows]
+             "edited": bool(r["edited"]), "posts": posts.get(r["id"], {}), "batch": r["batch"]} for r in rows]
 
 
 def photos(cfg, con):
     """画面に出す写真の全部: 出している束の候補と、段に入っている写真"""
-    q = "select p.id, p.path, p.taken, p.w, p.h, s.stage, s.tags, s.title, s.edited, s.url, ? as batch from photos p left join state s on s.id=p.id where p.id=?"
+    q = "select p.id, p.path, p.taken, p.w, p.h, s.stage, s.tags, s.title, s.edited, ? as batch from photos p left join state s on s.id=p.id where p.id=?"
     out, seen, batches = [], set(), []
     for b in con.execute("select * from batches where open=1 order by created desc").fetchall():
         ids = [x["id"] for x in json.loads(b["items"])]
@@ -49,8 +49,12 @@ def photos(cfg, con):
     for r in con.execute("select id from state where stage is not null order by at desc").fetchall():
         if r["id"] not in seen:
             out += con.execute(q, ["", r["id"]]).fetchall()
-    return {"batches": batches, "photos": _items(out), "tags": cfg["tags"], "block": publish.BLOCK,
-            "near": cfg["pick"]["same_scene"]}
+    posts = {}
+    for r in con.execute("select id, publisher, url from posts"):
+        posts.setdefault(r["id"], {})[r["publisher"]] = r["url"] or ""
+    return {"batches": batches, "photos": _items(out, posts), "tags": cfg["tags"], "block": publish.BLOCK,
+            "near": cfg["pick"]["same_scene"],
+            "publishers": [{"name": n, "label": getattr(publish.backend(n), "LABEL", n)} for n in cfg["publishers"]]}
 
 
 def act(cfg, con, path, b):
@@ -65,6 +69,9 @@ def act(cfg, con, path, b):
         if "posted" in (b.get("to"), s and s["stage"]):
             raise ValueError("投稿と取り下げは投稿の画面でします")
         db.set_stage(con, pid, b.get("to"))
+        if s is None and b.get("to") and cfg["publish"]["ask_first"]:
+            db.set_fields(con, pid, tags=[publish.BLOCK])
+        return {"tags": db.state(con, pid)["tags"]}
     elif path == "/api/tags":
         # 一覧を丸ごと受け取ると、開いたままの古い画面が、ほかで付けたタグを消してしまう
         t, s = b.get("tag"), db.state(con, pid)
@@ -76,9 +83,9 @@ def act(cfg, con, path, b):
     elif path == "/api/title":
         db.set_fields(con, pid, title=str(b.get("title", "")).strip()[:200])
     elif path == "/api/post":
-        return {"url": publish.post(cfg, con, pid)}
+        return {"url": publish.post(cfg, con, pid, b.get("publisher"))}
     elif path == "/api/unpost":
-        publish.unpost(cfg, con, pid)
+        publish.unpost(cfg, con, pid, b.get("publisher"))
     else:
         raise KeyError("ありません")
     return {}

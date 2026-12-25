@@ -1,6 +1,6 @@
 """1 整理する: 写真の置き場を見て回り、台帳を作る。元のファイルは読むだけ
 
-1枚の写真 = 同じフォルダにある、名前が同じで撮影日時も同じ JPG・RAW。
+1枚の写真 = 同じフォルダにある、名前が同じで撮影日時も同じ JPG・HEIC・RAW。
 カメラの通し番号は一周するので、名前だけでは同じ写真と言えない。
 """
 import hashlib
@@ -32,7 +32,8 @@ def file_id(path, size):
 LIBRARY = (".photoslibrary", ".photolibrary", ".lrdata", ".lrlibrary", ".cocatalog")   # 写真ソフトの内部の置き場
 
 
-def _walk(cfg):
+def _walk(cfg, closed):
+    """closed: 開けないので飛ばしたファイルを足していく一覧"""
     exts = images.PICTURE | images.RAW
     skip = set(cfg["skip_dirs"])
     mine = {str(cfg["data_dir"]), str(cfg["site_dir"])}
@@ -46,8 +47,12 @@ def _walk(cfg):
             subs[:] = [s for s in subs if s not in skip and not s.startswith(".") and not s.lower().endswith(LIBRARY)
                        and os.path.join(d, s) not in mine]
             for n in names:
-                if not n.startswith(".") and Path(n).suffix.lower() in exts:
+                if n.startswith("."):
+                    continue
+                if Path(n).suffix.lower() in exts:
                     yield os.path.join(d, n)
+                elif Path(n).suffix.lower() in images.CLOSED:
+                    closed.append(os.path.join(d, n))
 
 
 def _is_raw(p):
@@ -58,8 +63,8 @@ def scan(cfg, con, log=print, fewer=False):
     """fewer: 写真が半分より少なくなっていても続ける"""
     known = {r["path"]: tuple(r) for r in con.execute("select * from seen_files")}
     alias = {r["file"]: r["photo"] for r in con.execute("select * from aliases")}
-    now, fresh, broken = {}, [], []
-    for p in _walk(cfg):
+    now, fresh, broken, closed = {}, [], [], []
+    for p in _walk(cfg, closed):
         try:
             st = os.stat(p)
         except OSError as e:
@@ -71,6 +76,9 @@ def scan(cfg, con, log=print, fewer=False):
             now[p] = k
         else:
             fresh.append((p, st))
+    if lost := [p for p in closed if p in known]:   # 部品が外れただけなのに、写真が無くなったことにしない
+        raise SystemExit(f"前は開けた HEIC {len(lost)} 枚が開けません。台帳は変えていません。uv sync --extra heic で部品を入れ直してください"
+                         "（ほかの --extra も使うなら、1つの命令に全部書く）")
     if not fewer and len(known) >= 20 and len(now) + len(fresh) < len(known) / 2:
         raise SystemExit(f"ファイルが {len(known)} から {len(now) + len(fresh)} に減っています。台帳は変えていません。"
                          "置き場がつながっているか確かめてください（本当に減ったなら scan --fewer）")
@@ -106,6 +114,8 @@ def scan(cfg, con, log=print, fewer=False):
     log(f"写真 {len(photos)} 枚（ファイル {len(now)}、新しいファイル {len(fresh)}）")
     if n := sum(not p[4] for p in photos):
         log(f"大きさが分からない写真 {n} 枚は候補に出ません（RAW なら ExifTool を入れて、もう一度 scan してください）")
+    if closed:
+        log(f"HEIC {len(closed)} 枚は開けないので飛ばしました（uv sync --extra heic で読めるようになります）")
     for b in broken:
         log(f"読めませんでした: {b}")
     return len(photos)
@@ -121,13 +131,17 @@ def _group(files, alias=None, staged=()):
         by[os.path.dirname(f[0]), Path(f[0]).stem.lower()].append(f)
     groups = []
     for _, group in sorted(by.items()):
-        pics = sorted(f for f in group if not _is_raw(f[0]))
+        pics = sorted((f for f in group if not _is_raw(f[0])), key=lambda f: (not f[0].lower().endswith((".jpg", ".jpeg")), f[0]))
         raws = sorted(f for f in group if _is_raw(f[0]))
         used = set()
         for main in pics:
+            if main[0] in used:
+                continue
             # 撮影日時が両方読めて違うなら、名前が同じだけの別の写真
             mates = [r for r in raws if r[0] not in used and (not r[4] or not main[4] or r[4] == main[4])]
-            used |= {m[0] for m in mates}
+            # HEIC と、それを変換した JPG が並んでいることがある
+            mates += [q for q in pics if q[0] != main[0] and q[0] not in used and q[4] and q[4] == main[4]]
+            used |= {main[0], *(m[0] for m in mates)}
             groups.append([main, *mates])
         groups += [[r] for r in raws if r[0] not in used]
     out, by_file = {}, {}

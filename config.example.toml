@@ -13,8 +13,8 @@ site_dir = "site"
 # 特徴の付け方: "simple"（色と明暗だけ。動作確認用）か "clip"（uv sync --extra clip）
 embedder = "simple"
 
-# 投稿先: kit/publishers/ のファイル名
-publisher = "folder"
+# 投稿先: kit/publishers/ のファイル名（いくつでも）
+publishers = ["folder"]
 
 [pick]
 # 数字は動かし始めるための仮の値。自分の写真で確かめて変える
@@ -29,12 +29,14 @@ pass_days = 21
 same_photo = 0.96         # これ以上似ていたら同じ写真（特徴の付け方や題材で変わる。docs/2-pick.md）
 same_scene = 0.90         # 撮影が近い時刻なら、これ以上で同じ場面
 same_scene_minutes = 15
+min_rating = 4            # stars で読む星。これ以上を、気に入っている写真とみなす
 
 [publish]
 long_side = 2400
 quality = 90
 site_title = "Photographs"
 show_date = true          # 撮影日を公開する。行動や家族の予定を知られたくなければ false
+ask_first = false         # true なら、どの写真も「許可待ち」が付いた状態で採用に入る
 
 # 左は台帳に残る名前（使い始めたら変えない）、右は画面の文字（いつでも変えてよい）
 [tags]

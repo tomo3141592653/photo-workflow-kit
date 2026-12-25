@@ -127,14 +127,14 @@ function controls(p) {
     skipped: [b('候補に戻す', null), b('採用', 'picked', 'main')],
     posted: [el('a', { href: '/post#posted', textContent: '投稿の画面' })],
   })[p.stage] || [b('見送る', 'skipped'), b('採用', 'picked', 'main')]);
-  $('#tagrow').replaceChildren(...(p.stage === 'picked' ? Object.entries(data.tags) : []).map(([t, label]) =>
+  $('#tagrow').replaceChildren(...(p.stage === 'picked' || p.stage === 'posted' ? Object.entries(data.tags) : []).map(([t, label]) =>
     el('button', { type: 'button', textContent: label, ariaPressed: String(p.tags.includes(t)), onclick: () => tag(p, t) })));
 }
 async function move(p, to, undo) {
   if (busy) return;
   busy = true;
   const was = p.stage;
-  try { await api('/api/stage', { id: p.id, to }); } catch (e) { busy = false; return toast(`変えられませんでした：${e.message}`); }
+  try { p.tags = (await api('/api/stage', { id: p.id, to })).tags; } catch (e) { busy = false; return toast(`変えられませんでした：${e.message}`); }
   p.stage = to;
   const i = at; paint();
   if (!undo) toast(to ? `${LABEL[to]}にしました` : '候補に戻しました', '元に戻す', () => move(p, was, true));

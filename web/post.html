@@ -25,7 +25,7 @@
 </style>
 </head>
 <body>
-<header><h1>投稿する</h1><a href="/">写真を選ぶ</a><a href="/site/" target="_blank">サイト</a></header>
+<header><h1>投稿する</h1><a href="/">写真を選ぶ</a><a id="site" href="/site/" target="_blank" hidden>サイト</a></header>
 <nav class="stages" aria-label="段"></nav>
 <main></main>
 <div id="toast" popover="manual" role="status"></div>
@@ -45,27 +45,33 @@ function card(p) {
   const side = el('div', { className: 'side' }, el('p', { textContent: day(p) + (p.edited ? '、加工版' : '') }));
   const big = el('img', { src: img(p, 1600), alt: `${day(p)} の写真`, loading: 'lazy' });
   if (p.w && p.h && !p.edited) { big.width = p.w; big.height = p.h; big.style.height = 'auto'; }
-  const run = async (btn, path, done) => {
-    btn.disabled = true;
-    try { await save?.(); await api(path, { id: p.id }); toast(done); await load(); }
-    catch (e) { btn.disabled = false; toast(`できませんでした：${e.message}`); }
-  };
   let save;
+  const run = async (path, publisher, done) => {
+    side.querySelectorAll('button').forEach(b => b.disabled = true);
+    try { await save?.(); await api(path, { id: p.id, publisher }); toast(done); }
+    catch (e) { toast(`できませんでした：${e.message}`); }
+    await load().catch(e => toast(`読み込めませんでした：${e.message}`));
+  };
   if (tab === 'picked') {
     const t = el('input', { type: 'text', value: p.title, maxLength: 200, autocomplete: 'off' });
     save = async () => { if (t.value !== p.title) { await api('/api/title', { id: p.id, title: t.value }); p.title = t.value; } };
     t.onchange = () => save().catch(e => toast(`題を保存できませんでした：${e.message}`));
-    const blocked = p.tags.includes(data.block);
-    const go = el('button', { type: 'button', className: 'main', textContent: '投稿する', disabled: blocked, onclick: () => run(go, '/api/post', '投稿しました') });
-    side.append(el('label', {}, '題', t), ...(blocked ? [el('p', { className: 'stop', textContent: data.tags[data.block] })] : []), go);
+    side.append(el('label', {}, '題', t));
     // 画面に入ってから調べる（採用が多いと一度に重い）
     new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { o.disconnect(); near(p, side); } }, { rootMargin: '300px' }).observe(side);
-  } else {
-    if (p.title) side.append(el('p', { textContent: p.title }));
+  } else if (p.title) side.append(el('p', { textContent: p.title }));
+  const done = data.publishers.filter(q => q.name in p.posts);
+  // 投稿済みなのに記録が無い写真は、この道具を使う前に公開したもの。もう一度は出さない
+  const rest = tab === 'posted' && !done.length ? [] : data.publishers.filter(q => !(q.name in p.posts));
+  const blocked = p.tags.includes(data.block);
+  if (blocked && rest.length) side.append(el('p', { className: 'stop', textContent: data.tags[data.block] }));
+  side.append(...rest.map(({ name, label }) => el('button', { type: 'button', className: 'main', textContent: `${label}に投稿する`, disabled: blocked,
+    onclick: () => run('/api/post', name, `${label}に投稿しました`) })));
+  for (const { name, label } of done) {
     // 投稿先が返した場所。http か、この中の /site/ だけをリンクにする
-    if (/^(https?:\/\/|\/site\/)/.test(p.url || '')) side.append(el('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: '開く' }));
-    const back = el('button', { type: 'button', textContent: '取り下げる', onclick: () => confirm('投稿先から取り下げて、採用に戻しますか？') && run(back, '/api/unpost', '取り下げました') });
-    side.append(back);
+    if (/^(https?:\/\/|\/site\/)/.test(p.posts[name])) side.append(el('a', { href: p.posts[name], target: '_blank', rel: 'noopener', textContent: `${label}で開く` }));
+    side.append(el('button', { type: 'button', textContent: `${label}から取り下げる`,
+      onclick: () => confirm(`${label}から取り下げますか？`) && run('/api/unpost', name, `${label}から取り下げました`) }));
   }
   return el('article', {}, big, side);
 }
@@ -76,7 +82,7 @@ function paint() {
   const ps = of(tab);
   $('main').replaceChildren(...(ps.length ? ps.map(card) : [el('p', { className: 'empty', textContent: 'まだありません' })]));
 }
-async function load() { data = await api('/api/photos'); paint(); }
+async function load() { data = await api('/api/photos'); $('#site').hidden = !data.publishers.some(q => q.name === 'folder'); paint(); }
 load().catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
 </script>
 </body>

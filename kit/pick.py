@@ -77,22 +77,27 @@ def make(cfg, con, entry=None, today=None, log=print):
     for b in con.execute("select items from batches"):   # まだ見せている束・下書きの写真も外す
         out |= {x["id"] for x in json.loads(b["items"])}
     ok = np.array([i for i, r in enumerate(rows) if r["alive"] and r["id"] not in out and max(r["w"], r["h"]) >= c["min_long_side"]], int)
+    liked = np.array([row_of[r["id"]] for r in con.execute("select id from liked") if r["id"] in row_of], int)
+    good = np.union1d(done, np.setdiff1d(liked, bad)).astype(int)   # 星は良い例に足す。まだ出していないので、候補からは外さない
     log(f"台帳 {len(rows)} 枚 → まだ見せていない写真 {len(ok)} 枚")
     learned = learn.score(cfg, X) if entry == "learned" else None
     if entry == "learned" and learned is None:
         entry = "taste"   # まだ学ばせていない
+    if entry == "novelty" and not len(done):
+        entry = "taste"   # 比べる写真がまだ無い
     if n := con.execute("select count(*) from photos where alive=1 and max(w, h) between 1 and ?", [c["min_long_side"] - 1]).fetchone()[0]:
         log(f"長い辺が {c['min_long_side']} より小さい写真 {n} 枚は候補にしません（min_long_side）")
-    score = learned if learned is not None else taste(X, done, bad, rng)
+    score = learned if learned is not None else taste(X, good, bad, rng)
     if score is None:
         entry, score = COLD, rng.random(len(rows))
-        log(f"採用が {MIN_POSITIVE} 枚たまるまでは無作為に選びます（今 {len(done)} 枚）")
+        log(f"採用が {MIN_POSITIVE} 枚たまるまでは無作為に選びます（今 {len(good)} 枚）")
     elif entry == "year":
         years = {}
         for i in ok:
             years.setdefault((rows[i]["taken"] or "")[:4], []).append(i)
         years.pop("", None)
-        want = min(c["kinds"] * c["per_kind"], max(map(len, years.values()), default=0))
+        # 少ない年を外す。いちばん多い年を基準にすると、毎回その年になる
+        want = min(c["kinds"] * c["per_kind"], np.median([len(v) for v in years.values()]) if years else 0)
         big = sorted(y for y, v in years.items() if len(v) >= want)
         if big:
             y = str(rng.choice(big))

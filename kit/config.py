@@ -15,7 +15,7 @@ def load(path=None):
         with open(path, "rb") as f:
             mine = tomllib.load(f)
             for k, v in mine.items():
-                if k == mine.get("publisher") and isinstance(v, dict):
+                if k in mine.get("publishers", ()) and isinstance(v, dict):
                     c[k] = v   # 投稿先の部品の設定
                     continue
                 if k == "tags":
@@ -33,6 +33,8 @@ def load(path=None):
                     c[k] = v
     elif given:
         raise SystemExit(f"設定がありません: {path}")
+    if not isinstance(c["publishers"], list) or not c["publishers"]:
+        raise SystemExit(f'{path}: publishers は ["folder"] のような一覧です')
     base = path.parent
     c["data_dir"] = (base / Path(c["data_dir"]).expanduser()).resolve()
     c["site_dir"] = (base / Path(c["site_dir"]).expanduser()).resolve()
