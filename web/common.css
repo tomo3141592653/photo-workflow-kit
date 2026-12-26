@@ -24,3 +24,18 @@ dialog #toast { bottom:auto; top:4.2rem; }
 #toast:not(:popover-open) { display:none; }
 #toast button { border:0; font-weight:700; text-decoration:underline; }
 .empty { padding:18vh 1rem; text-align:center; color:var(--mute); }
+/* 原寸まで拡大する画面（zoom.js） */
+#zoom { position:fixed; inset:0; display:none; width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:#111; color:var(--ink); overflow:hidden; }
+#zoom[open] { display:block; }
+#zoom .st { position:absolute; inset:0; overflow:hidden; touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+#zoom .st:active { cursor:grabbing; }
+#zoom img { position:absolute; left:0; top:0; max-width:none; max-height:none; transform-origin:0 0; pointer-events:none; }
+#zoom .bar { position:absolute; left:0; right:0; display:flex; align-items:center; gap:.5rem; padding:.5rem clamp(.6rem,2vw,1.4rem); pointer-events:none; }
+#zoom .top { top:0; padding-top:max(.5rem, env(safe-area-inset-top)); }
+#zoom .bot { bottom:0; justify-content:center; padding-bottom:max(.7rem, env(safe-area-inset-bottom)); }
+#zoom button { pointer-events:auto; background:#222e; }
+#zoom button[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:#111; }
+#zoom .x { margin-left:auto; }
+#zoom output, #zoom .msg { padding:.2rem .6rem; background:#222e; font-variant-numeric:tabular-nums; }
+#zoom output { min-width:4.5em; text-align:center; }
+#zoom .msg:empty, #zoom [hidden] { display:none; }

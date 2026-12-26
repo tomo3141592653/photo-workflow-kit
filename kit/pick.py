@@ -270,11 +270,32 @@ def close(con, name):
 
 def nearest(cfg, con, pid, n=3):
     """投稿済みの写真のうち、いちばん似ているもの [(id, 似ている度合い)]。投稿の前に横に並べて見る"""
-    rows, X = embed.table(cfg, con)
-    posted = {r["id"] for r in con.execute("select id from state where stage='posted'")} - {pid}
-    me = next((i for i, r in enumerate(rows) if r["id"] == pid), None)
-    idx = [i for i, r in enumerate(rows) if r["id"] in posted]
-    if me is None or not idx:
+    posted = [r["id"] for r in con.execute("select id from state where stage='posted' and id!=?", [pid])]
+    got = embed.some(cfg, con, [pid, *posted])
+    posted = [i for i in posted if i in got]
+    if pid not in got or not posted:
         return []
-    s = X[idx] @ X[me]
-    return [(rows[idx[j]]["id"], round(float(s[j]), 3)) for j in np.argsort(-s)[:n]]
+    s = np.array([got[i][1] for i in posted]) @ got[pid][1]
+    return [(posted[j], round(float(s[j]), 3)) for j in np.argsort(-s)[:n]]
+
+
+def likes(cfg, con, name, n=3):
+    """束の中のまだ決めていない写真 → 同じ写真か同じ場面の、採用・投稿済みの写真 {番号: [(相手の番号, 似ている度合い)]}。
+    束を作るときに外しているが、そのあとで採用した写真や、束の中の別のコマを採用したときのために、画面でも確かめる"""
+    stage = {r["id"]: r["stage"] for r in con.execute("select id, stage from state where stage is not null")}
+    mine = [x["id"] for x in batch(con, name)["items"] if x["id"] not in stage]
+    done = [i for i, s in stage.items() if s in ("picked", "posted")]
+    got = embed.some(cfg, con, mine + done)
+    done = [i for i in done if i in got]
+    if not done:
+        return {}
+    G, c, out = np.array([got[i][1] for i in done]), cfg["pick"], {}
+    for i in mine:
+        if i not in got:
+            continue
+        s = G @ got[i][1]
+        hit = [j for j in np.argsort(-s) if s[j] >= c["same_photo"] or s[j] >= c["same_scene"]
+               and _minutes(got[i][0]["taken"], got[done[j]][0]["taken"]) <= c["same_scene_minutes"]]
+        if hit:
+            out[i] = [(done[j], round(float(s[j]), 3)) for j in hit[:n]]
+    return out

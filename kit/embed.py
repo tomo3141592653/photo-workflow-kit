@@ -62,6 +62,17 @@ def build(cfg, con, log=print, batch=32):
     return len(todo) - failed
 
 
+def some(cfg, con, ids):
+    """ids の写真だけの {番号: (写真の行, ベクトル)}。画面から呼ぶ所で、全部の表を読まずに済ませる"""
+    out, ids = {}, list(ids)
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for r in con.execute(f"""select p.id, p.taken, v.v from photos p join vecs v on v.id=p.id and v.model=?
+                where p.id in ({','.join('?' * len(part))})""", [cfg["embedder"], *part]):
+            out[r["id"]] = r, unit(np.frombuffer(r["v"], np.float16).astype(np.float32))
+    return out
+
+
 def table(cfg, con):
     """(写真の行の一覧, ベクトルの表)。段に入っている写真は、元のファイルが無くなっていても入れる"""
     rows = con.execute("""select p.id, p.path, p.taken, p.w, p.h, p.alive, v.v from photos p join vecs v on v.id=p.id and v.model=?

@@ -9,7 +9,9 @@
 <style>
   main { display:grid; gap:3.5rem; padding:1.5rem clamp(.8rem,3vw,2rem) 5rem; max-width:1180px; margin:auto; }
   article { display:grid; gap:1rem 2rem; align-items:start; }
-  article > img { width:100%; max-height:74vh; object-fit:contain; object-position:left top; }
+  .photo { justify-self:start; min-height:0; padding:0; border:0; cursor:zoom-in; }
+  .photo img { display:block; width:auto; max-width:100%; max-height:74vh; object-fit:contain; object-position:left top; }
+  .near button { display:block; width:100%; min-height:0; padding:0; border:0; cursor:zoom-in; }
   .side { display:grid; gap:.9rem; }
   .side p { margin:0; font-variant-numeric:tabular-nums; }
   label { display:grid; gap:.2rem; color:var(--mute); }
@@ -31,14 +33,19 @@
 <div id="toast" popover="manual" role="status"></div>
 <script type="module">
 import { $, el, api, img, day, toast, stages } from '/common.js';
+import { zoom } from '/zoom.js';
+const enlarge = p => zoom({ low: img(p, 1600), full: img(p, 'full'), title: 'taken' in p ? `${day(p)} の写真` : '似た写真' });
 let data, tab = location.hash === '#posted' ? 'posted' : 'picked';
 
 function near(p, host) {
   api(`/api/nearest?id=${p.id}`).then(({ items }) => {
     if (!items.length) return;
-    host.append(el('h2', { textContent: '投稿済みの似た写真' }), el('div', { className: 'near' }, ...items.map(({ id, sim }) =>
-      el('figure', { className: sim >= data.near ? 'close' : '' }, el('img', { src: img(data.photos.find(q => q.id === id) || { id }, 480), alt: '', loading: 'lazy' }),
-        el('figcaption', { textContent: sim.toFixed(2) })))));
+    host.append(el('h2', { textContent: '投稿済みの似た写真' }), el('div', { className: 'near' }, ...items.map(({ id, sim }) => {
+      const q = data.photos.find(q => q.id === id) || { id };
+      return el('figure', { className: sim >= data.near ? 'close' : '' },
+        el('button', { type: 'button', ariaLabel: '似た写真を拡大', onclick: () => enlarge(q) }, el('img', { src: img(q, 480), alt: '', loading: 'lazy' })),
+        el('figcaption', { textContent: sim.toFixed(2) }));
+    })));
   }).catch(e => host.append(el('p', { className: 'stop', textContent: `似た写真を調べられませんでした：${e.message}` })));
 }
 function card(p) {
@@ -73,7 +80,7 @@ function card(p) {
     side.append(el('button', { type: 'button', textContent: `${label}から取り下げる`,
       onclick: () => confirm(`${label}から取り下げますか？`) && run('/api/unpost', name, `${label}から取り下げました`) }));
   }
-  return el('article', {}, big, side);
+  return el('article', {}, el('button', { type: 'button', className: 'photo', ariaLabel: `${day(p)} の写真を拡大`, onclick: () => enlarge(p) }, big), side);
 }
 function paint() {
   const of = s => data.photos.filter(p => p.stage === s);

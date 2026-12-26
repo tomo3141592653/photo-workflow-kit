@@ -52,7 +52,7 @@
   .sheet small { position:absolute; left:0; bottom:0; padding:.1rem .45rem; background:#111c; color:var(--yellow); font-size:.75rem; }
 
   dialog { width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:var(--ground); color:var(--ink); }
-  dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+  dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; grid-template-columns:minmax(0,1fr); }
   dialog header, dialog footer { display:flex; align-items:center; gap:.6rem; padding:.5rem clamp(.6rem,2vw,1.4rem); }
   dialog header p { margin:0; flex:1; font-variant-numeric:tabular-nums; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   dialog header p span { color:var(--mute); margin-left:1rem; }
@@ -65,6 +65,12 @@
   #acts { display:flex; gap:.6rem; }
   #acts button { min-width:7rem; }
   @media (max-width:600px) { #shelf { width:100vw; margin:auto 0 0; padding-bottom:max(1.5rem, env(safe-area-inset-bottom)); border-width:1px 0 0; } }
+  #photo header button { flex:none; }
+  #like { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:.5rem; flex-basis:100%; }
+  #like:empty { display:none; }
+  #like button { display:flex; align-items:center; gap:.6rem; padding:0 .8rem 0 0; font-size:.85rem; color:var(--yellow); }
+  #like img { width:56px; height:56px; object-fit:contain; background:var(--sheet); }
+  #frame img { cursor:zoom-in; }
   .step { font-size:1.3rem; min-width:52px; }
   @media (prefers-reduced-motion:no-preference) {
     .draw path { stroke-dasharray:1; animation:draw .32s ease-out; }
@@ -78,9 +84,10 @@
 <main></main>
 <dialog id="shelf" aria-label="束を選ぶ"></dialog>
 <dialog id="photo" aria-label="写真">
-  <header><p></p><button type="button" id="close">閉じる</button></header>
+  <header><p></p><button type="button" id="big">拡大</button><button type="button" id="close">閉じる</button></header>
   <div id="frame"><div></div></div>
   <footer>
+    <div id="like"></div>
     <div id="tagrow"></div>
     <button type="button" class="step" id="prev" aria-label="前の写真">‹</button>
     <div id="acts"></div>
@@ -91,8 +98,9 @@
 <script type="module">
 import { $, el, api, img, day, toast, stages } from '/common.js';
 import { openShelf, title } from '/shelf.js';
+import { zoom } from '/zoom.js';
 const LABEL = { '': '候補', picked: '採用', posted: '投稿済み', skipped: '見送り' };
-let data = { photos: [], batches: [], ids: [], tags: {} }, now = null, elsewhere = 0, tab = LABEL[location.hash.slice(1)] ? location.hash.slice(1) : '', tagged = '', list = [], at = 0, busy = false;
+let data = { photos: [], batches: [], ids: [], tags: {} }, now = null, elsewhere = 0, tab = LABEL[location.hash.slice(1)] ? location.hash.slice(1) : '', tagged = '', likes = {}, list = [], at = 0, busy = false;
 
 // 候補の束には、その場で採用・見送りにした写真も印を付けて残す（どこまで見たかが分かる）
 const photosIn = tab => { if (tab) return data.photos.filter(p => p.stage === tab); const of = new Map(data.photos.map(p => [p.id, p])); return data.ids.map(i => of.get(i)).filter(Boolean); };
@@ -115,10 +123,33 @@ function cell(p) {
     el('img', { src: img(p, 480), alt: '', loading: 'lazy', decoding: 'async' })));
   if (!tab) { li.nth = data.ids.indexOf(p.id) + 1; watch.observe(li); }
   if (!tab && MARK[p.stage]) li.append(mark(p.stage));
-  const note = [p.edited && '加工版', ...p.tags.map(t => data.tags[t] || t)].filter(Boolean).join('、');
-  if (note) li.append(el('small', { textContent: note }));
+  li.photo = p;
+  label(li);
   return li;
 }
+// 似た写真がもう採用・投稿済みなら、札を付ける。相手は、大きく開くと並ぶ
+const DONE = { picked: '採用済み', posted: '投稿済み' };
+const like = p => p.stage || tab ? [] : (likes[p.id] || []).map(([id]) => data.photos.find(q => q.id === id)).filter(Boolean);
+function label(li) {
+  const p = li.photo, l = like(p), s = l.some(q => q.stage === 'posted') ? 'posted' : 'picked';
+  const note = [l.length && `似た写真が${DONE[s]}`, p.edited && '加工版', ...p.tags.map(t => data.tags[t] || t)].filter(Boolean).join('、');
+  li.querySelector('small')?.remove();
+  if (note) li.append(el('small', { textContent: note }));
+}
+async function findLikes() {
+  const b = now;
+  if (!b) return;
+  try {
+    const r = (await api(`/api/likes?batch=${encodeURIComponent(b.name)}`)).likes;
+    if (b !== now) return;
+    likes = r;
+  } catch (e) { return toast(`似た写真を調べられませんでした：${e.message}`); }
+  if (!tab) document.querySelectorAll('.sheet li').forEach(label);
+  if (dlg.open) showLikes(list[at]);
+}
+const enlarge = p => zoom({ low: img(p, 1600), full: img(p, 'full'), title: `${day(p)} の写真` });
+const showLikes = p => $('#like').replaceChildren(...(like(p).length ? ['似た写真'] : []), ...like(p).map(q => el('button', { type: 'button', ariaLabel: `似た写真（${DONE[q.stage]}、${day(q)}）を拡大`, onclick: () => enlarge(q) },
+  el('img', { src: img(q, 480), alt: '' }), DONE[q.stage])));
 const sheet = ps => el('ul', { className: 'sheet' }, ...ps.map(cell));
 
 let counts;
@@ -168,7 +199,7 @@ function show(draw) {
   $('#frame div').replaceChildren(el('img', { src: img(p, 1600), alt: `${day(p)} の写真` }));
   if (list[at + 1]) new Image().src = img(list[at + 1], 1600);
   $('#prev').disabled = !at; $('#next').disabled = at >= list.length - 1;
-  controls(p);
+  controls(p); showLikes(p);
   if (!tab) reach(data.ids.indexOf(p.id) + 1);
 }
 function controls(p) {
@@ -196,13 +227,14 @@ async function move(p, to, undo) {
     if (!list.length || at >= list.length && !tab) { at = list.length - 1; dlg.close(); } else { at = Math.min(at, list.length - 1); show(); }
   }
   busy = false;
+  findLikes();
 }
 async function tag(p, t) {
   try { p.tags = (await api('/api/tags', { id: p.id, tag: t, on: !p.tags.includes(t) })).tags; paint(); controls(p); at = Math.max(0, list.indexOf(p)); }
   catch (e) { toast(`タグを保存できませんでした：${e.message}`); }
 }
 const step = d => { if (!busy && list[at + d]) { at += d; show(); } };
-$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1); $('#close').onclick = () => dlg.close();
+$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1); $('#close').onclick = () => dlg.close(); $('#big').onclick = () => enlarge(list[at]);
 dlg.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const p = list[at], k = e.key;
@@ -210,13 +242,15 @@ dlg.addEventListener('keydown', e => {
   else if (k === '1' && p.stage !== 'picked' && p.stage !== 'posted') move(p, 'picked');
   else if (k === '2' && p.stage !== 'skipped' && p.stage !== 'posted') move(p, 'skipped');
 });
-let x0 = null, y0 = 0;
-$('#frame').addEventListener('pointerdown', e => { x0 = e.isPrimary ? e.clientX : null; y0 = e.clientY; });
+let x0 = null, y0 = 0, moved = false;
+$('#frame').addEventListener('pointerdown', e => { x0 = e.isPrimary ? e.clientX : null; y0 = e.clientY; moved = !e.isPrimary; });
 $('#frame').addEventListener('pointerup', e => {
   if (x0 === null) return;
   const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+  moved ||= Math.hypot(dx, dy) > 8;
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && (window.visualViewport?.scale ?? 1) < 1.05) step(dx < 0 ? 1 : -1);
 });
+$('#frame').addEventListener('click', e => { if (!moved && !busy && e.target.closest('#frame div')) enlarge(list[at]); });
 $('#frame').addEventListener('dragstart', e => e.preventDefault());
 
 async function load(name) {
@@ -225,7 +259,9 @@ async function load(name) {
   elsewhere = data.batches.reduce((n, b) => n + (b === now || b.done ? 0 : b.left), 0);
   resume = now && !now.done && now.seen >= 9 && now.seen < now.n ? now.seen : 0;
   if (name) history.replaceState(0, '', `?batch=${encodeURIComponent(now.name)}${location.hash}`);   // 読み直しても同じ束
+  likes = {};
   paint();
+  findLikes();
 }
 load(new URLSearchParams(location.search).get('batch')).catch(e => $('main').replaceChildren(el('p', { className: 'empty', textContent: `読み込めませんでした：${e.message}` })));
 </script>

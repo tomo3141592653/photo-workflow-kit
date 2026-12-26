@@ -1,9 +1,12 @@
 """写真ファイルを開く・撮影日時を読む・縮小画像を作る"""
+import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageCms, ImageOps
@@ -90,12 +93,43 @@ def jpeg(im, long_side, quality=85):
     return b.getvalue()
 
 
+def _write(p, data):
+    """途中まで書いたファイルを、ほかの処理に読ませない。画面は同じ画像を同時に2つ頼むことがあるので、一時ファイルの名前は分ける"""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(p)
+
+
 def preview(cfg, pid, path, long_side):
     """縮小画像の置き場所。無ければ作る"""
     p = cfg["data_dir"] / "preview" / str(long_side) / pid[:2] / f"{pid}.jpg"
     if not p.exists():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(jpeg(load(path), long_side))
-        tmp.replace(p)
+        _write(p, jpeg(load(path), long_side))
     return p
+
+
+_full = threading.Lock()   # 2400万画素を開くと100MBほど使うので、直すのは1枚ずつ
+KEEP_FULL = 60             # 直した原寸の控えを残す枚数。1枚5〜15MB
+
+
+def full(cfg, path):
+    """原寸の JPEG のバイト列（手元の画面で傷やピントを見る用）。JPEG はファイルのまま返すので、位置情報なども入っている。公開には使わない。
+    HEIC・RAW・TIFF などは、画素数を変えずに JPEG に直す"""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"元のファイルがありません: {path}")
+    with open(path, "rb") as f:
+        head = f.read(3)
+        if head == b"\xff\xd8\xff":
+            return head + f.read()
+    st = path.stat()
+    d = cfg["data_dir"] / "preview" / "full"
+    p = d / (hashlib.sha256(f"{path}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16] + ".jpg")
+    with _full:
+        if not p.exists():
+            im = load(path)
+            _write(p, jpeg(im, max(im.size), 95))
+            for old in sorted(d.glob("*.jpg"), key=lambda x: x.stat().st_mtime, reverse=True)[KEEP_FULL:]:
+                old.unlink()
+        return p.read_bytes()

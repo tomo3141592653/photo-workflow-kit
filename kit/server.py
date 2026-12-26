@@ -149,6 +149,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, photos(self.cfg, con, q.get("batch")))
         if path == "/api/nearest":
             return self._send(200, {"items": [{"id": i, "sim": s} for i, s in pick.nearest(self.cfg, con, q.get("id", ""))]})
+        if path == "/api/likes":
+            name = q.get("batch", "")
+            if name not in {r["name"] for r in con.execute("select name from batches")}:
+                raise ValueError("束がありません")
+            return self._send(200, {"likes": pick.likes(self.cfg, con, name)})
+        if m := re.fullmatch(r"/img/([0-9a-f]{16})/full", path):
+            s = db.state(con, m[1])
+            data = images.full(self.cfg, s and s["edited"] or db.photo(con, m[1])["path"])
+            return self._send(200, data, "image/jpeg", "private, max-age=600")
         if m := re.fullmatch(r"/img/([0-9a-f]{16})/(480|1600)", path):
             s = db.state(con, m[1])
             src = db.photo(con, m[1])["path"]

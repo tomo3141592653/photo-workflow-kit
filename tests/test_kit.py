@@ -1,8 +1,10 @@
+import io
 import json
 import shutil
 import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import numpy as np
@@ -690,3 +692,54 @@ def test_batches_are_read_one_at_a_time(web, kit):
     assert call("/api/seen", {"batch": "無い", "n": 1}, **ok)[0] == 400
     assert call("/api/seen", {"batch": "2026-01-01", "n": "1"}, **ok)[0] == 400
     assert call("/api/seen", {"batch": "2026-01-01", "n": 1})[0] == 403
+
+
+def test_full_size_keeps_every_pixel(web, kit, tmp_path):
+    call, pid = web
+    cfg, con, d = kit
+    assert call(f"/img/{pid}/full")[1] == (d / "a.jpg").read_bytes()   # JPEG はファイルのまま
+    assert call("/img/0123456789abcdef/full")[0] == 404
+    db.set_stage(con, pid, "picked")
+    Image.new("RGB", (3001, 2003), (9, 90, 200)).save(tmp_path / "e.tif")   # 投稿に使う加工版のほうを見せる
+    db.set_fields(con, pid, edited=str(tmp_path / "e.tif"))
+    big = call(f"/img/{pid}/full")[1]
+    assert Image.open(io.BytesIO(big)).size == (3001, 2003)
+    assert call(f"/img/{pid}/full")[1] == big and len(list((cfg["data_dir"] / "preview" / "full").iterdir())) == 1
+    (tmp_path / "e.tif").unlink()
+    code, body = call(f"/img/{pid}/full")
+    assert code == 400 and "ありません" in json.loads(body)["error"]
+
+
+def test_same_preview_at_the_same_time(kit, monkeypatch):
+    """画面が同じ画像を同時に頼んでも、一時ファイルを取り合わない"""
+    cfg, con, d = kit
+    shot(d / "a.jpg")
+    real, gate = images.jpeg, threading.Barrier(4, timeout=10)
+    monkeypatch.setattr(images, "jpeg", lambda *a: (real(*a), gate.wait())[0])
+    with ThreadPoolExecutor(4) as ex:
+        got = [f.result() for f in [ex.submit(images.preview, cfg, "ab" * 8, d / "a.jpg", 100) for _ in range(4)]]
+    assert len(set(got)) == 1 and Image.open(got[0]).size[0] == 100
+    assert [p.name for p in got[0].parent.iterdir()] == [got[0].name]
+
+
+def test_likes_mark_what_is_already_chosen(web, kit):
+    call, _ = web
+    cfg, con, _ = kit
+    vec = {"a": ([1, 0, 0], "2020-01-01 10:00:00"), "b": ([1, .02, 0], "2024-01-01 10:00:00"),   # 同じ写真
+           "c": ([1, .4, 0], "2020-01-01 10:05:00"), "d": ([1, 0, .4], "2021-01-01 10:00:00"),   # 同じ場面と、似た別の日
+           "e": ([0, 1, 0], ""), "f": ([1, 0, 0], "")}
+    ids = {k: k * 16 for k in vec}
+    for k, (v, taken) in vec.items():
+        con.execute("insert into photos values(?,?,'[]',?,300,200,1)", [ids[k], f"{k}.jpg", taken])
+        con.execute("insert into vecs values(?,?,?)", [ids[k], cfg["embedder"], np.array(v, np.float16).tobytes()])
+    con.execute("insert into batches values('x',1,'random','',1,?)", [json.dumps([{"id": ids[k], "kind": 0} for k in "bcdef"])])
+    con.commit()
+    get = lambda: json.loads(call("/api/likes?batch=x")[1])["likes"]
+    assert get() == {}
+    db.set_stage(con, ids["f"], "skipped")   # 見送りは相手にも、札を付ける側にもしない
+    assert get() == {}
+    db.set_stage(con, ids["a"], "picked")
+    assert {k: v[0][0] for k, v in get().items()} == {ids["b"]: ids["a"], ids["c"]: ids["a"]}
+    assert call("/api/likes?batch=none")[0] == 400
+    db.set_stage(con, ids["a"], "posted")
+    assert [i for i, _ in pick.nearest(cfg, con, ids["c"])] == [ids["a"]] and pick.nearest(cfg, con, ids["a"]) == []

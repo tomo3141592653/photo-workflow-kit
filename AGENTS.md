@@ -77,7 +77,7 @@ kit/db.py          台帳の形と、段の移動
 kit/server.py      採用・投稿の画面の API
 kit/publish.py     投稿の手順。投稿先ごとの違いは kit/publishers/ に閉じ込める
 kit/export.py      採用した写真を、現像ソフト用に写す
-web/               採用と投稿の画面
+web/               採用と投稿の画面（zoom.js は原寸の拡大、shelf.js は束の棚）
 site-template/     公開するページの見本
 config.example.toml  設定の全部
 ```
